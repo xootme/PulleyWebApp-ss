@@ -47,6 +47,10 @@
   .pill.server { background: #fee2e2; color: var(--red); }
   .pill.job { background: #ffedd5; color: #9a3412; }
   .pill.page { background: #e0e7ff; color: #3730a3; }
+  .pill.nb { background: #f1f5f9; color: var(--grey); margin-left: 4px; }
+  tr.nb td { color: var(--grey); opacity: .6; }
+  .bar input[type=checkbox] { width: auto; }
+  .bar label.count { display: flex; align-items: center; gap: 4px; }
   .empty { padding: 24px; text-align: center; color: var(--grey); background: #fff; border: 1px solid var(--line); }
   dialog { border: none; border-radius: 8px; padding: 20px 22px; width: 420px;
            box-shadow: 0 12px 40px rgba(15,23,42,.3); }
@@ -140,6 +144,7 @@
   </section>
   <section class="tab" id="tab-fails">
     <div class="bar"><input id="fails-q" placeholder="Search…"><span class="count" id="fails-count"></span>
+      <label class="count"><input type="checkbox" id="fails-hide-nb">Hide not-a-browser rows</label>
       <button class="act danger" id="fails-clear">Clear all</button></div>
     <div class="sub" id="fails-summary" style="margin:0 0 8px"></div>
     <div id="fails"></div>
@@ -244,8 +249,8 @@ async function api(path, opts = {}) {
 }
 
 // A sortable table: columns [{key, label, num, sort(row) -> value, cell(row) -> Node|string}].
-// Click a heading to sort by it; click again to reverse.
-function table(host, rows, cols, state, countEl, noun) {
+// Click a heading to sort by it; click again to reverse. rowClass(row): a class for its <tr>.
+function table(host, rows, cols, state, countEl, noun, rowClass) {
   host.replaceChildren();
   if (countEl) countEl.textContent = `${rows.length} ${noun}${rows.length === 1 ? '' : 's'}`;
   if (!rows.length) { host.append(el('div', 'empty', `No ${noun}s.`)); return; }
@@ -263,14 +268,14 @@ function table(host, rows, cols, state, countEl, noun) {
     if (!c.nosort) {
       if (c.key === col.key) th.append(el('span', 'arrow', state.dir > 0 ? '▲' : '▼'));
       th.onclick = () => { state.dir = state.key === c.key ? -state.dir : (c.num || c.date ? -1 : 1);
-                           state.key = c.key; table(host, rows, cols, state, countEl, noun); };
+                           state.key = c.key; table(host, rows, cols, state, countEl, noun, rowClass); };
     }
     head.append(th);
   }
   t.append(el('thead')); t.tHead.append(head);
   const tb = el('tbody');
   for (const r of sorted) {
-    const tr = el('tr');
+    const tr = el('tr', rowClass ? rowClass(r) : '');
     for (const c of cols) {
       const td = el('td', c.num ? 'num' : '');
       const v = c.cell ? c.cell(r) : r[c.key];
@@ -680,9 +685,20 @@ function designBase(row, appUrl, ownApp, here) {
   return site + '/tools/' + encodeURIComponent(row.app) + '/';
 }
 const appBase = r => designBase(r, appUrl, ownApp, location);
+// No browser behind it (0.69.0, the owner's "cctcommon not a browser go"): its
+// request's user agent had no "Mozilla/" (a scanner, curl, a script). Greyed
+// and labelled, never hidden unless the box is ticked. A job's row and one
+// from before 0.69.0 (browser null) aren't marked.
+const NOT_BROWSER = 'not a browser';
+function notBrowser(r) { return r.browser === 0; }
+function failRowClass(r) { return notBrowser(r) ? 'nb' : ''; }
+function hideNotBrowsers(rows, hide) { return hide ? rows.filter(r => !notBrowser(r)) : rows; }
 const failsCols = [
   { key: 'created_at', label: 'When', date: true, cell: r => date(r.created_at) },
-  { key: 'source', label: 'Seen by', cell: r => el('span', 'pill ' + r.source, r.source) },
+  { key: 'source', label: 'Seen by', cell: r => { const d = el('div');
+      d.append(el('span', 'pill ' + r.source, r.source));
+      if (notBrowser(r)) d.append(el('span', 'pill nb', NOT_BROWSER));
+      return d; } },
   { key: 'route', label: 'Download', cell: r => { const d = el('div');
       d.append(el('div', '', r.route || ''));
       const what = [r.fmt && r.fmt.toUpperCase(), r.part && 'part ' + r.part].filter(Boolean).join(' · ');
@@ -714,9 +730,10 @@ function drawFails() {
   $('#fails-summary').textContent = `${n(86400)} in the last 24 h · ${n(7 * 86400)} in 7 days` +
     (Object.keys(byFmt).length ? ' (' + Object.entries(byFmt).map(([k, v]) => `${k.toUpperCase()} ${v}`).join(', ') + ')' : '') +
     ' · kept 90 days';
-  table($('#fails'), fails.filter(f => matches(q, f.route, f.error, f.fmt, f.source, f.revision, f.app_version,
-                                               JSON.stringify(f.params))),
-        failsCols, failsSort, $('#fails-count'), 'failure');
+  table($('#fails'), hideNotBrowsers(fails, $('#fails-hide-nb').checked)
+                       .filter(f => matches(q, f.route, f.error, f.fmt, f.source, f.revision, f.app_version,
+                                            JSON.stringify(f.params))),
+        failsCols, failsSort, $('#fails-count'), 'failure', failRowClass);
 }
 loaders.fails = async () => {
   try { const d = await api('/admin/api/download-failures'); fails = d.failures; appUrl = d.app_url || ''; ownApp = d.app || '';
@@ -726,6 +743,7 @@ loaders.fails = async () => {
   catch (e) { $('#fails').replaceChildren(el('div', 'empty', 'Could not load: ' + e.message)); }
 };
 $('#fails-q').oninput = drawFails;
+$('#fails-hide-nb').onchange = drawFails;
 $('#fails-clear').onclick = async () => {
   if (!confirm('Delete every download failure kept?')) return;
   try { await api('/admin/api/download-failures', { method: 'DELETE', body: '{}' }); await loaders.fails(); }

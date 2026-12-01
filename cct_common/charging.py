@@ -103,6 +103,13 @@ from .tokens import (
 )
 
 DESIGN_TTL_S = 30 * 24 * 3600
+# 0.71.0 (the owner's "2 b", "s3 ok"; the words "s4 approve"): one limit for a
+# registered design and a saved one, and new designs a day per account.
+DESIGN_MAX_CHARS = 128_000
+REGISTER_PER_DAY = 2_000
+DESIGN_TOO_LARGE = ("This design is too large to save (over 128,000 characters). "
+                    "Remove some of its parts or text and try again.")
+DESIGN_LIMIT = "Too many designs registered today from this account. Try again tomorrow."
 
 # Request keys that select or deliver a part rather than describe the
 # design, in every app (in addition to cct_common.tokens.TRANSIENT_KEYS);
@@ -119,6 +126,7 @@ CREATE TABLE IF NOT EXISTS designs (
     created_at  REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS designs_created ON designs(created_at);
+CREATE INDEX IF NOT EXISTS designs_account ON designs(account_id, created_at);
 CREATE TABLE IF NOT EXISTS pending_deliveries (
     delivery_key TEXT PRIMARY KEY,
     spend_id     INTEGER NOT NULL,
@@ -177,6 +185,10 @@ def design_matches(route_params: dict, design: dict, *, part2_prefix: str = "p2_
     return True
 
 
+class TooManyDesigns(Exception):
+    """An account registered per_day new designs in the last day (0.71.0)."""
+
+
 class DesignStore(SqliteDB):
     """Registered designs, kept 30 days, in the accounts database file."""
 
@@ -185,10 +197,19 @@ class DesignStore(SqliteDB):
         self.route_only = frozenset(route_only)
         self._ensure_columns("designs", {"thumb": "TEXT", "name": "TEXT"})     # 0.34.0
 
-    def register(self, account_id: str, design: dict) -> str:
+    def register(self, account_id: str, design: dict, *, per_day: int | None = None) -> str:
+        """Its design id. With per_day, a new design past that many in the
+        last day for the account raises TooManyDesigns (one already there
+        never does)."""
         canon = canonical_design(design, self.route_only)
         did = design_key(canon)
         with self._write() as db:
+            if per_day is not None and db.execute("SELECT 1 FROM designs WHERE design_id = ?",
+                                                  (did,)).fetchone() is None:
+                n = db.execute("SELECT COUNT(*) AS n FROM designs WHERE account_id = ? AND created_at >= ?",
+                               (account_id, time.time() - 86400)).fetchone()["n"]
+                if n >= per_day:
+                    raise TooManyDesigns(account_id)
             db.execute("INSERT OR IGNORE INTO designs (design_id, account_id, design, created_at) "
                        "VALUES (?, ?, ?, ?)",
                        (did, account_id, json.dumps(canon, sort_keys=True), time.time()))
@@ -399,9 +420,14 @@ class Charges:
                 return jsonify({"error": "sign in required", "code": "SIGN_IN_REQUIRED"}), 401
             data = request.get_json(silent=True) or {}
             design = data.get("design")
-            if not isinstance(design, dict) or not design or len(json.dumps(design)) > 32_000:
+            if not isinstance(design, dict) or not design:
                 return jsonify({"error": "design must be a non-empty object"}), 400
-            did = self.designs.register(acct, design)
+            if len(json.dumps(design)) > DESIGN_MAX_CHARS:                  # 0.71.0
+                return jsonify({"error": DESIGN_TOO_LARGE, "code": "DESIGN_TOO_LARGE"}), 413
+            try:
+                did = self.designs.register(acct, design, per_day=REGISTER_PER_DAY)
+            except TooManyDesigns:
+                return jsonify({"error": DESIGN_LIMIT, "code": "DESIGN_LIMIT"}), 429
             if self.saving():
                 # what My designs shows of it, and where this app's page is
                 from .saved_designs import clean_name, clean_thumb

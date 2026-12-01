@@ -10,7 +10,9 @@ them without holding a secret.
 Meant to run as a Cloud Run job (an app's image, this command) once a day,
 after midnight UTC, with DATABASE_URL exactly as the admin has it. It
 writes to Cloud Storage as the job's own service account (the metadata
-server's token: no key file). A rerun for the same date replaces the file.
+server's token: no key file). It only creates (0.71.1): a rerun for a date
+already written leaves that file as it is and says so (the job's account may
+create objects, not replace them); delete the file first to make it again.
 
 Totals only, per app and per day: nothing that identifies a person. No
 email, account id, design parameter, IP, user agent, session, referral
@@ -32,7 +34,7 @@ Schema "cct-admin-daily", version 1:
          "downloads":         {"<fmt>": {"paid": n, "free": n}},   the ledger: a spend; an unlocked design again
          "download_failures": [{"route": r, "status": s, "count": n}],
          "token_spend":       {"spent": n, "refunded": n, "net": n},
-         "mcp_calls":         {"<mcp tool or method>": {"<category>": n}}}},
+         "mcp_calls":         {"call:<mcp tool or method>": {"<category>": n}}}},
      "all": {
          "signups":         {"total": n, "by_surface": {"<surface>": n}},
          "token_purchases": {"orders": n, "tokens": n, "bonus_tokens": n, "cents": n,
@@ -48,7 +50,9 @@ the gateway's rows, under the app named in the call. Sign-ups and token
 purchases are the accounts' and payments' (shared by every app, which
 they don't record), so they are under "all"; a deleted account is not
 counted. An app with nothing that day is left out; a section with nothing
-is left out of its app.
+is left out of its app. mcp_calls keys carry "call:" (0.71.1): a tool or
+method is a free name, and one ("account") is a word the guard keeps out of
+keys, so the guard still checks every key and never a bare call name.
 """
 from __future__ import annotations
 
@@ -142,7 +146,7 @@ def build(database: str, day: date, *, now: Optional[float] = None) -> dict:
             continue                            # weeks and months can't be split into days
         app, cat, act, n = _app(r["tool"]), _name(r["category"]), _name(r["action"]), r["count"]
         if _is_gateway(r["service"]):
-            _add(apps, (app, "mcp_calls", act, cat), n)
+            _add(apps, (app, "mcp_calls", "call:" + act, cat), n)
         elif act == "page":
             _add(apps, (app, "page_views", cat), n)
         elif act == "check":
@@ -246,11 +250,15 @@ def _urlopen(req, timeout):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def upload(bucket: str, name: str, data: bytes, *, opener: Callable = _urlopen) -> str:
+def upload(bucket: str, name: str, data: bytes, *, opener: Callable = _urlopen) -> Optional[str]:
     """The bytes as gs://<bucket>/<name>, as this job's own service account
-    (cct_common.storage, 0.64.0: a busy Cloud Storage is retried twice)."""
-    from .storage import GCSStorage
-    GCSStorage(bucket, opener=opener).put(name, data, "application/json")
+    (cct_common.storage, 0.64.0: a busy Cloud Storage is retried twice);
+    created only, never replaced (0.71.1): None when it's there already."""
+    from .storage import Exists, GCSStorage
+    try:
+        GCSStorage(bucket, opener=opener).put(name, data, "application/json", if_absent=True)
+    except Exists:
+        return None
     return f"gs://{bucket}/{name}"
 
 
@@ -276,7 +284,12 @@ def main(argv=None, *, opener: Callable = _urlopen, now: Optional[float] = None)
         from .server_use import job_use
         with job_use(database, "cct-admin-export", "export"):
             data = to_bytes(build(database, day, now=t))
-            where_to = upload(a.bucket, OBJECT.format(date=day.isoformat()), data, opener=opener)
+            name = OBJECT.format(date=day.isoformat())
+            where_to = upload(a.bucket, name, data, opener=opener)
+        if where_to is None:
+            print(f"admin export {day.isoformat()}: gs://{a.bucket}/{name} is already there; nothing written",
+                  flush=True)
+            return 0
     else:
         data = to_bytes(build(database, day, now=t))
         Path(a.out).write_bytes(data)

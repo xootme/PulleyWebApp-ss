@@ -342,6 +342,11 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "newsletter box: CORS only the two www origins": ("cct_common/newsletter_site.py",
         "        if origin in CORS_ORIGINS:", "        if origin:",
         {"catcher": "tests/test_newsletter_site_route.py::test_cors_answers_only_the_two_www_origins"}),
+    # cct_common 0.69.0: a failed download's row says whether a browser asked (vendored break)
+    "download failures: a scanner is not a browser": ("cct_common/download_failures.py",
+        '    return 1 if BROWSER_MARK in (request.headers.get("User-Agent") or "") else 0',
+        '    return 1',
+        {"catcher": "tests/test_download_failures.py::test_a_row_says_whether_a_browser_asked"}),
     "measure: no hard-coded gtag": ("templates/index.html",
         '  {{ cct_analytics() if cct_analytics is defined else "" }}\n',
         '  <script async src="https://www.googletagmanager.com/gtag/js?id=GT-5DFRBV7T"></script>\n'

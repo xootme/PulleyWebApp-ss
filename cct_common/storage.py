@@ -27,6 +27,10 @@ cloud move, the owner's "all as recommended", CCT_Business D-36).
 - Over RESUMABLE_AT (8 MB) an object goes up as a resumable upload in CHUNK
   pieces (8 MiB, a multiple of the 256 KiB Cloud Storage requires), from
   bytes or a binary file, never all in memory at once from a file.
+- put(..., if_absent=True) (0.71.1) only creates: an object already there
+  raises Exists and is left as it was (Cloud Storage's ifGenerationMatch=0,
+  so a service account that may create objects but not replace them can use
+  it).
 - get() or open() of a missing object raises NotFound (a KeyError).
   delete() of one isn't an error: a second delete, or a purge retried after
   a crash, is the normal case.
@@ -70,6 +74,10 @@ class StorageError(Exception):
 
 class NotFound(KeyError):
     """No object by that name."""
+
+
+class Exists(Exception):
+    """put(if_absent=True): an object by that name is already there."""
 
 
 def check_name(name: str) -> str:
@@ -151,26 +159,34 @@ class GCSStorage:
         return GCS_API.format(bucket=self._b) + "/" + urllib.parse.quote(name, safe="")
 
     # ── the contract ──
-    def put(self, name: str, data: Data, content_type: str = "application/octet-stream") -> None:
+    def put(self, name: str, data: Data, content_type: str = "application/octet-stream", *,
+            if_absent: bool = False) -> None:
         check_name(name)
-        if isinstance(data, (bytes, bytearray)):
-            data = bytes(data)
-            if len(data) <= RESUMABLE_AT:
-                return self._simple(name, data, content_type)
-            import io
-            return self._resumable(name, io.BytesIO(data), content_type)
-        head = _read(data, RESUMABLE_AT + 1)
-        if len(head) <= RESUMABLE_AT:
-            return self._simple(name, head, content_type)
-        return self._resumable(name, _Joined(head, data), content_type)
+        only = {"ifGenerationMatch": "0"} if if_absent else {}
+        try:
+            if isinstance(data, (bytes, bytearray)):
+                data = bytes(data)
+                if len(data) <= RESUMABLE_AT:
+                    return self._simple(name, data, content_type, only)
+                import io
+                return self._resumable(name, io.BytesIO(data), content_type, only)
+            head = _read(data, RESUMABLE_AT + 1)
+            if len(head) <= RESUMABLE_AT:
+                return self._simple(name, head, content_type, only)
+            return self._resumable(name, _Joined(head, data), content_type, only)
+        except urllib.error.HTTPError as e:
+            if e.code == 412 and if_absent:              # the precondition: it's there already
+                raise Exists(name) from None
+            raise
 
-    def _simple(self, name, data, content_type):
-        url = GCS_UPLOAD.format(bucket=self._b) + "?" + urllib.parse.urlencode({"uploadType": "media", "name": name})
+    def _simple(self, name, data, content_type, only=None):
+        url = GCS_UPLOAD.format(bucket=self._b) + "?" + urllib.parse.urlencode(
+            {"uploadType": "media", "name": name, **(only or {})})
         self._request("POST", url, data, {"Content-Type": content_type})
 
-    def _resumable(self, name, f, content_type):
+    def _resumable(self, name, f, content_type, only=None):
         url = GCS_UPLOAD.format(bucket=self._b) + "?" + urllib.parse.urlencode(
-            {"uploadType": "resumable", "name": name})
+            {"uploadType": "resumable", "name": name, **(only or {})})
         _, headers, _ = self._request("POST", url, b"", {"X-Upload-Content-Type": content_type,
                                                           "Content-Length": "0"})
         session = next((v for k, v in headers.items() if k.lower() == "location"), None)
@@ -261,9 +277,12 @@ class FolderStorage:
     def _path(self, name: str) -> Path:
         return self.root.joinpath(*check_name(name).split("/"))
 
-    def put(self, name: str, data: Data, content_type: str = "application/octet-stream") -> None:
+    def put(self, name: str, data: Data, content_type: str = "application/octet-stream", *,
+            if_absent: bool = False) -> None:
         path = self._path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if if_absent and path.exists():
+            raise Exists(name)
         fd, tmp = tempfile.mkstemp(prefix=".put-", dir=path.parent)    # "." names are never objects
         try:
             with os.fdopen(fd, "wb") as out:
@@ -271,7 +290,15 @@ class FolderStorage:
                     out.write(data)
                 else:
                     shutil.copyfileobj(data, out, CHUNK)
-            os.replace(tmp, path)
+            if if_absent:
+                try:
+                    os.link(tmp, path)                  # fails if another put got there first
+                except FileExistsError:
+                    raise Exists(name) from None
+                finally:
+                    Path(tmp).unlink(missing_ok=True)
+            else:
+                os.replace(tmp, path)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise

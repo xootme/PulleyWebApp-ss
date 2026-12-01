@@ -934,7 +934,7 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
     app.add_url_rule("/api/account/delete", view_func=delete_account, methods=["POST"])
     app.add_url_rule("/api/account/newsletter", view_func=newsletter_save, methods=["POST"])
     from .account_page import register_account_page
-    register_account_page(app, accounts, buy_url=_buy_url)
+    register_account_page(app, accounts, buy_url=_buy_url, email_sender=email_sender)
     from .projects import register_projects
     register_projects(app, accounts)                   # 0.46.0, behind the projects setting
     from .share_links import noindex

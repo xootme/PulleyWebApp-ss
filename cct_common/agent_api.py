@@ -226,6 +226,8 @@ def register_agent_api(app, desc: Description, *, check, files, quote=None, desi
     from .shared_static import register_shared_static
     register_server_use(app, tool=desc.app)
     register_shared_static(app)            # static/cct/: the shared page files (0.29.0)
+    from . import agent_links
+    agent_links.install(app)               # ?cct_link=<key> for a long link (0.71.0)
 
     def _error(e: Exception, status: int = 400):
         code = getattr(e, "code", "BAD_PARAMS")
@@ -272,7 +274,9 @@ def register_agent_api(app, desc: Description, *, check, files, quote=None, desi
             formats = _list(body, "formats", all_formats)
             listed = list(files(query, parts, formats))
             did = design_id(query, listed) if design_id else None
-            out = [{"part": part, "format": fmt, "name": name, "url": file_url(path, params, did)}
+            links = agent_links.links_for(app)
+            short = links.shorten if links is not None else (lambda u: u)
+            out = [{"part": part, "format": fmt, "name": name, "url": short(file_url(path, params, did))}
                    for part, fmt, path, params, name in listed]
             if not out:
                 raise AgentError("no files: this design has none of those parts in those formats",

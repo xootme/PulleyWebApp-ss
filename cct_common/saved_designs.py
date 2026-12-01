@@ -59,7 +59,7 @@ log = logging.getLogger(__name__)
 
 MAX_DESIGNS = 500
 THUMB_MAX_BYTES = 40_000
-PARAMS_MAX_CHARS = 20_000
+PARAMS_MAX_CHARS = 128_000       # charging.DESIGN_MAX_CHARS (0.71.0; 20,000 before)
 NAME_MAX = 80
 NOTE_MAX = 1000            # bookmarks and notes (0.43.0): a note's characters, text only
 # Not kept: the design's own copy for a file to embed, and a timestamp (0.31.1's rule).

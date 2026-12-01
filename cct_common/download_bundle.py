@@ -35,7 +35,7 @@ import re
 import threading
 import zipfile
 
-from .download_failures import _TESTING, BUNDLE_ENVIRON, is_testing
+from .download_failures import _TESTING, BUNDLE_ENVIRON, is_testing, request_browser
 from .stl import MARK_KEY, SIDECAR
 from .tokens import FORMAT_TIER, TIER_PRICE, BudgetReached, InsufficientTokens
 
@@ -111,6 +111,13 @@ def register_bundle_routes(app, *, charges=None, default_name: str = "design",
                 params = {}
             if not path.startswith("/download/") or not isinstance(params, dict):
                 return None, None, (jsonify({"error": f"not a download: {path}"}), 400)
+            from .agent_links import EXPIRED, PARAM, links_for
+            if PARAM in params:                            # an agent's short link (0.71.0)
+                links = links_for(app)
+                params = links.expand(params) if links is not None else None
+                if params is None:
+                    return None, None, (jsonify({"error": EXPIRED, "code": "LINK_EXPIRED"}), 404)
+                params.pop("design_id", None)              # as the gateway sends a long link's
             try:
                 endpoint, _ = adapter.match(path, method="GET")
             except Exception:
@@ -150,6 +157,7 @@ def register_bundle_routes(app, *, charges=None, default_name: str = "design",
             record_trial(body)
 
         name = safe_name(body.get("name"), default_name)
+        who["browser"] = request_browser()                 # a failed file's row says the zip's (0.69.0)
         headers = {"X-CCT-Internal": charges.internal_secret} if charges is not None else {}
         charge = (lambda: charges.charge_in_job(context, "/api/download/bundle")) if charges is not None \
             else None

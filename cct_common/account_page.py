@@ -370,8 +370,9 @@ def _orders(tokens, rows: list) -> dict:
     return {f"{r['provider']}:{r['order_id']}": dict(r) for r in got}
 
 
-def register_account_page(app, accounts, *, buy_url) -> None:
-    """GET /account/ (and /account). buy_url() is where "Buy tokens" goes."""
+def register_account_page(app, accounts, *, buy_url, email_sender=None) -> None:
+    """GET /account/ (and /account). buy_url() is where "Buy tokens" goes;
+    email_sender(to, subject, body) tells a large export is ready (0.70.0)."""
     from flask import redirect, request
 
     from .account_routes import COOKIE_NAME, current_account_id
@@ -382,6 +383,16 @@ def register_account_page(app, accounts, *, buy_url) -> None:
 
     def on(key: str) -> bool:
         return setting(tokens.path, key) is True
+
+    _large: dict = {}
+
+    def large():
+        """This server's large exports (data_export, 0.70.0), or None without CCT_EXPORT_STORAGE."""
+        if "x" not in _large:
+            from .data_export import large_exports_from_env
+            _large["x"] = app.extensions["cct_large_exports"] = large_exports_from_env(
+                accounts, email_sender=email_sender)
+        return _large["x"]
 
     def has_route(rule: str) -> bool:
         return any(r.rule == rule for r in app.url_map.iter_rules())
@@ -710,7 +721,23 @@ def register_account_page(app, accounts, *, buy_url) -> None:
                 "designs (settings and pictures), notes, share links, printer settings, token history, orders and "
                 "receipts, reports and newsletter choices. CAD files aren't included: open a design in its tool "
                 "to download those.</p><form method='post' action='/account/data'>"
-                "<button type='submit'>Download my data (.zip)</button></form>")
+                "<button type='submit'>Download my data (.zip)</button></form>" + export_status(acct))
+
+    def export_status(acct: str) -> str:
+        """The large export's line (0.70.0): preparing, ready with its link, or failed."""
+        from .data_export import FAILED, PREPARING, READY, READY_LINK, size_words, when_words
+        ex = large()
+        st = ex.status(acct) if ex is not None else None
+        if st is None:
+            return ""
+        if st["state"] == "preparing":
+            words = html.escape(PREPARING)
+        elif st["state"] == "ready":
+            words = (html.escape(READY.format(size=size_words(st["bytes"]), until=when_words(st["until"]))) +
+                     f" <a href='/account/data/{html.escape(st['id'], quote=True)}'>{html.escape(READY_LINK)}</a>")
+        else:
+            words = html.escape(FAILED)
+        return f"<p class='msg' id='data-export' role='status'>{words}</p>"
 
     def delete_section(acct: str) -> str:
         bal, free = tokens.balance(acct), tokens.free_remaining(acct)
@@ -767,6 +794,15 @@ def register_account_page(app, accounts, *, buy_url) -> None:
         if not s or s.get("kind") != "web":            # a browser session, never an add-in's token
             return redirect("/account/sign-in?next=/account/", code=303)
         export = DataExport(accounts, host_url=request.host_url)
+        ex = large()
+        if ex is not None and ex.needed(s["account_id"]):            # 0.70.0: with the apps' files, a job
+            st = ex.status(s["account_id"])
+            if st is None or st["state"] != "preparing":             # one at a time
+                if not export.allowed(s["account_id"]):
+                    return _doc("Your data", f"<p>{html.escape(LIMITED)}</p><p><a href='/account/'>Your account"
+                                             "</a></p>", 429)
+                ex.start(s["account_id"], request.host_url)
+            return redirect("/account/#data", code=303)
         if not export.allowed(s["account_id"]):
             return _doc("Your data", f"<p>{html.escape(LIMITED)}</p><p><a href='/account/'>Your account</a></p>", 429)
         data = export.build(s["account_id"])
@@ -776,7 +812,40 @@ def register_account_page(app, accounts, *, buy_url) -> None:
         r.headers["Cache-Control"] = "no-store"
         return r
 
+    def data_file(job_id: str):
+        """A large export's zip (0.70.0), streamed from storage for its 24 hours, to its account's browser."""
+        from flask import Response
+        from .account_routes import current_session
+        from .data_export import EXPIRED
+        if not on("data_download"):
+            return _doc("Not found", "<p>That page isn't here.</p>", 404)
+        s = current_session()
+        if not s or s.get("kind") != "web":
+            return redirect("/account/sign-in?next=/account/", code=303)
+        ex = large()
+        got = ex.open(s["account_id"], job_id) if ex is not None else None
+        if got is None:
+            return _doc("Your data", f"<p>{html.escape(EXPIRED)}</p><p><a href='/account/'>Your account</a></p>", 404)
+        f, size = got
+
+        def chunks():
+            try:
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    yield b
+            finally:
+                f.close()
+
+        r = Response(chunks(), mimetype="application/zip")
+        r.call_on_close(f.close)
+        day = time.strftime("%Y-%m-%d", time.gmtime(accounts._clock()))
+        r.headers["Content-Disposition"] = f"attachment; filename=cheapcadtools-data-{day}.zip"
+        r.headers["Content-Length"] = str(size)
+        r.headers["Cache-Control"] = "no-store"
+        return r
+
     app.add_url_rule("/account/data", endpoint="cct_account_data", view_func=data_zip, methods=["POST"])
+    app.add_url_rule("/account/data/<job_id>", endpoint="cct_account_data_file", view_func=data_file,
+                     methods=["GET"])
     app.add_url_rule("/account/", endpoint="cct_account_page", view_func=page, methods=["GET"])
     app.add_url_rule("/account", endpoint="cct_account_page_bare", view_func=page, methods=["GET"])
 

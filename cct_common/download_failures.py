@@ -37,6 +37,14 @@ file on purpose). The design's own copy that a file embeds (`design`, the
 whole design as JSON) isn't kept: the other params are the design, and it
 took a zip's row past MAX_PARAMS_CHARS.
 
+Each row says whether a browser was behind it (0.69.0, `browser`): 1 when
+the request's user agent has "Mozilla/" (every browser's does), 0 when it
+has none or another (TLM-Audit-Scanner, Go-http-client, curl,
+python-requests), so the admin's tab can mark it "not a browser". A zip's
+file row takes the zip's request's (its own in-process call is Werkzeug's).
+A job failure the app records from finish_job has no request: NULL, as are
+rows from before 0.69.0. Only the flag is kept, never the user agent.
+
     store = DownloadFailures(os.environ["DATABASE_URL"])
     register_download_failure_log(app, store, app_name="pulleys", app_version=V)
     register_admin(app, accounts, ..., download_failures=store)
@@ -78,6 +86,8 @@ PAGE_REPORTS_PER_MIN = 30
 # only: a request from outside can't carry it.
 BUNDLE_ENVIRON = "cct.bundle"
 # Set while a test request's zip is built (download_bundle), in its thread too.
+# Every browser's user agent has it; a scanner's or a script's doesn't (0.69.0).
+BROWSER_MARK = "Mozilla/"
 _TESTING = contextvars.ContextVar("cct_download_testing", default=False)
 
 _SCHEMA = """
@@ -96,7 +106,8 @@ CREATE TABLE IF NOT EXISTS download_failures (
     error        TEXT,
     duration_ms  INTEGER,
     job_id       TEXT,
-    params       TEXT
+    params       TEXT,
+    browser      INTEGER
 );
 CREATE INDEX IF NOT EXISTS download_failures_created ON download_failures (created_at);
 CREATE INDEX IF NOT EXISTS download_failures_job ON download_failures (job_id);
@@ -127,6 +138,18 @@ def is_testing() -> bool:
                                                      request.query_string.decode("latin-1"))
 
 
+def request_browser() -> Optional[int]:
+    """This request's: 1 a browser (BROWSER_MARK in its user agent), 0 none
+    or another client; None outside a request."""
+    try:
+        from flask import has_request_context, request
+    except ImportError:
+        return None
+    if not has_request_context():
+        return None
+    return 1 if BROWSER_MARK in (request.headers.get("User-Agent") or "") else 0
+
+
 def is_refusal(status: Optional[int], error: Optional[str]) -> bool:
     """A refusal (sign in, pay, a limit) — the download worked as meant."""
     if status in REFUSAL_STATUSES:
@@ -137,14 +160,17 @@ def is_refusal(status: Optional[int], error: Optional[str]) -> bool:
 class DownloadFailures(SqliteDB):
     def __init__(self, path: str, clock=time.time):
         super().__init__(path, _SCHEMA)
+        self._ensure_columns("download_failures", {"browser": "INTEGER"})     # 0.69.0
         self.clock = clock
 
     def add(self, *, source: str, app: str = "", app_version: str = "", route: str = "",
             part: str = "", fmt: str = "", status: Optional[int] = None, error: str = "",
             duration_ms: Optional[int] = None, job_id: str = "", params=None,
-            revision: Optional[str] = None, instance: Optional[str] = None) -> Optional[str]:
+            revision: Optional[str] = None, instance: Optional[str] = None,
+            browser: Optional[int] = None) -> Optional[str]:
         """Keep one failure; returns its id, or None when it isn't kept (a
-        refusal, or a page report or job row of a job already recorded)."""
+        refusal, or a page report or job row of a job already recorded).
+        `browser`: request_browser()'s, or None when no request was behind it."""
         if is_refusal(status, error):
             return None
         now = self.clock()
@@ -159,13 +185,13 @@ class DownloadFailures(SqliteDB):
             db.execute("DELETE FROM download_failures WHERE created_at < ?", (now - RETENTION_S,))
             db.execute(
                 "INSERT INTO download_failures (failure_id, created_at, app, app_version, revision, "
-                "instance, source, route, part, fmt, status, error, duration_ms, job_id, params) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "instance, source, route, part, fmt, status, error, duration_ms, job_id, params, browser) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (fid, now, app, app_version,
                  os.environ.get("K_REVISION", "") if revision is None else revision,
                  _instance_id() if instance is None else instance,
                  source, route[:300], part[:60], fmt[:20], status, (error or "")[:MAX_ERROR_CHARS],
-                 duration_ms, job_id or None, p))
+                 duration_ms, job_id or None, p, None if browser is None else int(bool(browser))))
         return fid
 
     def list(self, limit: int = 500) -> list[dict]:
@@ -283,7 +309,9 @@ def register_download_failure_log(app, store: Optional[DownloadFailures], *, app
                       part=str(params.get("part") or params.get("pulley") or ""),
                       fmt=_fmt_of(request.path),
                       status=resp.status_code, error=err, duration_ms=ms, params=params,
-                      job_id=(bundle or {}).get("job_id", "") if isinstance(bundle, dict) else "")
+                      job_id=(bundle or {}).get("job_id", "") if isinstance(bundle, dict) else "",
+                      # a zip's file: the zip's request's, not its in-process call's
+                      browser=bundle.get("browser") if isinstance(bundle, dict) else request_browser())
             if fid is not None:
                 resp.headers[KEPT_HEADER] = "kept"
                 if isinstance(bundle, dict):
@@ -319,7 +347,8 @@ def register_download_failure_log(app, store: Optional[DownloadFailures], *, app
                         route=str(body.get("route") or "")[:300], part=str(body.get("part") or ""),
                         fmt=str(body.get("fmt") or ""), status=status,
                         error=str(body.get("error") or ""), duration_ms=ms,
-                        job_id=str(body.get("job_id") or ""), params=body.get("params"))
+                        job_id=str(body.get("job_id") or ""), params=body.get("params"),
+                        browser=request_browser())
         return jsonify({"kept": fid is not None})
 
     app.add_url_rule("/api/download-failure", endpoint="_cct_download_failure",

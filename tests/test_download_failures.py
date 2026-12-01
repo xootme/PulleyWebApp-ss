@@ -78,3 +78,31 @@ def test_the_page_reports_failures_and_stops_polling_a_lost_job():
     assert "e.kept = r.headers.get('X-CCT-Download-Failure') === 'kept'" in page
     js = (Path(__file__).resolve().parent.parent / 'cct_common' / 'static' / 'cct_download.js').read_text(encoding='utf-8')
     assert 'root.cctReportDownloadFailure = reportFailure' in js
+
+
+# cct_common 0.69.0, the owner's "cctcommon not a browser go" (2026-11-27): each row says whether a
+# browser was behind it, as a flag only, so the admin's tab can grey a scanner's rows.
+@pytest.mark.parametrize('agent, browser', [
+    ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36', 1),
+    ('TLM-Audit-Scanner/2.0', 0), ('', 0)], ids=['a browser', 'a scanner', 'no user agent'])
+def test_a_row_says_whether_a_browser_asked(client, store, agent, browser):
+    r = client.get('/download/stl', query_string={**DESIGN, 'with_supports': '1'},
+                   headers={'User-Agent': agent})
+    assert r.status_code == 400
+    [row] = store.list()
+    assert row['browser'] == browser
+    if agent:
+        assert agent not in str(row)                  # the flag, never the user agent
+
+
+def test_a_job_row_has_no_browser_flag(client, store, monkeypatch):
+    monkeypatch.setenv('PULLEY_TESTING', '1')
+    import app as A
+
+    def broken(*_a, **_k):
+        raise RuntimeError('small_step worker failed (rc=-9): killed')
+    monkeypatch.setattr(A, '_run_ss_worker', broken)
+    r = client.post('/api/download/step-async', json=dict(DESIGN))
+    client.get(r.get_json()['status_url'])
+    [row] = store.list()
+    assert row['source'] == 'job' and row['browser'] is None

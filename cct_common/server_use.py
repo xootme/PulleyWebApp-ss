@@ -845,14 +845,16 @@ def _process_age() -> Optional[float]:
         return None
 
 
-def _wrap_inside(app, make):
+def _wrap_inside(app, make, placement_key: str = "cct_server_use_placement"):
     """Wrap Flask's own wsgi_app where the app's wrappers already call it, so
     they stay outermost (0.27.1). Every app puts EdgeAwareProxyFix on
     app.wsgi_app before registering cct_common: wrapped outside it, this
     would see the edge's raw environ (its secret header) and replace the
     app's proxy as app.wsgi_app. Looks through the wrappers' attributes (an
     EdgeAwareProxyFix holds two ProxyFix, each holding Flask's wsgi_app);
-    where it can't see in (a closure), it wraps outside as before."""
+    where it can't see in (a closure), it wraps outside as before.
+    placement_key names where it went in app.extensions (agent_links uses
+    it too, 0.71.0)."""
     flask_wsgi = getattr(type(app), "wsgi_app", None)
 
     def is_flask(x):
@@ -860,7 +862,7 @@ def _wrap_inside(app, make):
 
     outer = app.wsgi_app
     if is_flask(outer):
-        app.extensions["cct_server_use_placement"] = "only"        # no wrappers yet
+        app.extensions[placement_key] = "only"                      # no wrappers yet
         app.wsgi_app = make(outer)
         return app.wsgi_app
     holders, seen, todo = [], set(), [(outer, 0)]
@@ -881,10 +883,10 @@ def _wrap_inside(app, make):
         logging.getLogger(__name__).warning(
             "server_use: can't see inside %r to reach Flask's wsgi_app; wrapping outside it, "
             "so it sees requests before that wrapper does", outer)
-        app.extensions["cct_server_use_placement"] = "outside"
+        app.extensions[placement_key] = "outside"
         app.wsgi_app = make(outer)
         return app.wsgi_app
-    app.extensions["cct_server_use_placement"] = "inside"
+    app.extensions[placement_key] = "inside"
     mw = make(getattr(*holders[0]))
     for obj, name in holders:
         setattr(obj, name, mw)

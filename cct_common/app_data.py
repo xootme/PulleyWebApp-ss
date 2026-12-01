@@ -13,12 +13,17 @@ names the storage its files live in. The shared account deletion and
     from cct_common.app_data import AppData
     pcb = AppData(DATABASE_URL, "pcbimporter", storage="gs://cheapcadtools-pcb")
     pcb.put(acct, "board", "b1", {"name": "Uno", "outline": [...]})   # its version counts the puts
+    pcb.put(acct, "board", "b1", body, expected_version=3)   # only over version 3 (0: new), else AppDataConflict
     pcb.get(acct, "board", "b1")          # {"body", "version", "created_at", "modified_at"} or None
     pcb.list(acct, "board"); pcb.delete(acct, "board", "b1")
     pcb.files(acct)                       # cct_common.storage, its names under pcb.prefix(acct)
 
 - Records: (app, account, kind, name) -> a JSON body (MAX_BODY, 1 MB),
   with a version that counts the puts and when it was made and changed.
+  A put with expected_version (0.68.0) writes only over that version (0:
+  not there yet), checked inside its write, else raises AppDataConflict
+  with the version it found: two tabs or servers saving one board can't
+  silently overwrite each other.
   Kinds and names follow cct_common.storage's name rule, one segment each.
 - Files: an app that keeps files names its storage (gs://<bucket> or a
   folder) when it opens AppData; that's written in the database
@@ -35,7 +40,8 @@ names the storage its files live in. The shared account deletion and
   the admin). The other apps' servers never touch an app's storage.
 - "Download all my data" (data_export) has each app's records under
   apps/<app>/<kind>/<name>.json: the record's data, when it was made and
-  last changed. An app's files come with the large export (0.67.0).
+  last changed. An app's files come with the large export (0.70.0,
+  data_export.LargeExports), under apps/<app>/files/.
   (Q-D1 to Q-D4, the owner's "a a a a": no index of files, the account's
   folder goes whole; one layout for every app; files from 0.67.0; the
   README's apps/ line only when there are records.)
@@ -98,6 +104,15 @@ class AppDataError(ValueError):
     """A record the store refuses (a bad kind or name, a body too large)."""
 
 
+class AppDataConflict(AppDataError):
+    """A put's expected_version isn't the record's: someone saved it first.
+    `current` is the version found (0: no record)."""
+
+    def __init__(self, current: int, expected: int):
+        super().__init__(f"the record is at version {current}, not {expected}")
+        self.current, self.expected = current, expected
+
+
 def _segment(what: str, value: str) -> str:
     if not isinstance(value, str) or "/" in value:
         raise AppDataError(f"a record's {what} is one segment: {value!r}")
@@ -127,9 +142,13 @@ class AppData(SqliteDB):
             self._storage = None
 
     # ── records ──
-    def put(self, account_id: str, kind: str, name: str, body) -> int:
-        """Store the record (replacing it); its version now."""
+    def put(self, account_id: str, kind: str, name: str, body, expected_version: Optional[int] = None) -> int:
+        """Store the record (replacing it); its version now. With
+        expected_version, only over that version (0: not there yet), else
+        AppDataConflict, and nothing is written."""
         key = (self.app, _segment("account", account_id), _segment("kind", kind), _segment("name", name))
+        if expected_version is not None and (type(expected_version) is not int or expected_version < 0):
+            raise AppDataError(f"expected_version is a whole number, 0 or more: {expected_version!r}")
         text = json.dumps(body, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
         if len(text.encode()) > MAX_BODY:
             raise AppDataError(f"a record is at most {MAX_BODY} bytes of JSON; put files in the app's storage")
@@ -137,6 +156,9 @@ class AppData(SqliteDB):
         with self._write() as db:
             r = db.execute("SELECT version FROM app_records WHERE app = ? AND account_id = ? AND kind = ? AND name = ?",
                            key).fetchone()
+            current = 0 if r is None else r["version"]
+            if expected_version is not None and current != expected_version:     # inside the write: no race
+                raise AppDataConflict(current, expected_version)
             if r is None:
                 db.execute("INSERT INTO app_records (app, account_id, kind, name, body, version, created_at, "
                            "modified_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)", (*key, text, now, now))
