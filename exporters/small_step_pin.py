@@ -7,7 +7,7 @@ another app's results mid-gate (2026-11-17). Production runs bin/small_step_linu
 To bump: put the new version and the sha256 from its folder's small_step.exe.sha256 in PIN."""
 from pathlib import Path
 
-PIN = ('0.25.0', '6d493f1e1052290723316760a5489994ab16cc2a307738489b5ad724c6380c19')   # (version, sha256)
+PIN = ('0.34.0', '0c481a56c6dd5af2b60c2d0dc1ef85a817e0f64b51824e259f535101b8ffd6e0')   # (version, sha256)
 VERSION, SHA256 = PIN
 WINDOWS_DIR = Path(r'C:\Users\cmyer\Documents\small_step\target\windows')
 EXE = str(WINDOWS_DIR / VERSION / 'small_step.exe')

@@ -122,7 +122,7 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "lanes: no venv folder is copied": (".gitignore", ".venv*/\n", ".venv/\n"),
     # the Windows small_step by path + sha256 (campaign 2026-11-17-small-step-windows-pin)
     "pin: the Windows small_step is the pinned bytes": ("exporters/small_step_pin.py",
-        "PIN = ('0.25.0', '6d493f1e", "PIN = ('0.25.0', '6d493f1f"),
+        "PIN = ('0.34.0', '0c481a56", "PIN = ('0.34.0', '0c481a57"),
     "pin: the night runs the pinned small_step": ("tools/nightly_test.py",
         "from exporters.small_step_pin import EXE as SMALL_STEP  # noqa: E402\n",
         "SMALL_STEP = r'C:\\Users\\cmyer\\Documents\\small_step\\target\\x86_64-pc-windows-gnu\\release\\small_step.exe'\n"),
