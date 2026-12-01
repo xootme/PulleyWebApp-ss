@@ -213,9 +213,7 @@ def describe(version: str = "") -> Description:
                "fixes lists up to three options to choose from, fix first.",
                "STL files carry the print compensation; STEP, SVG and DXF are nominal.",
                "STEP is one file for the whole design: an assembly of every part asked for, each a "
-               "component placed as assembled (a shaft carries its retaining rings).",
-               "With a splined or hex bore the STEP needs the cadquery backend; the small_step build "
-               "refuses it for now."],
+               "component placed as assembled (a shaft carries its retaining rings)."],
         version=version)
 
 
