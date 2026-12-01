@@ -25,6 +25,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const { requestTracker, settle } = require('./lib/stall_report');
 
 // The app's answers through node's http, a connection each: Node 24.20's fetch (undici) still
 // crashed on `assert(!this.paused)` when a download's connection closed mid-read, with every
@@ -183,8 +184,10 @@ async function main() {
     ws.addEventListener('error', () => j(new Error(`the CDP socket failed (${ws.url})`)));
   });
   let id = 0; const pending = new Map(); const errors = [];
+  const requests = requestTracker();      // what the browser has out, for a page that never settles
   ws.addEventListener('message', ev => {
     const m = JSON.parse(ev.data);
+    requests.event(m);
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
   });
@@ -197,16 +200,12 @@ async function main() {
   // Every page load waits for the page's own idle hook (index.html's pageIdle: the start-up,
   // its fetches and debounced redraws, the drawing overlay), or fails saying the page never
   // settled. A fixed sleep let Sprocket's harnesses go on mid-start-up (night of 2026-10-22).
-  const settled = async (what, ms = 60000) => {
-    const t = Date.now();
-    while (Date.now() - t < ms) {
-      if (await js("document.readyState === 'complete' && typeof pageIdle === 'function' && pageIdle()").catch(() => false)) return;
-      await sleep(150);
-    }
-    const waits = await js("typeof pageWaits === 'function' ? pageWaits() : null").catch(() => null);
-    throw new Error(`the page never settled in ${ms / 1000} s (${what}); it waits on ${JSON.stringify(waits)}`);
-  };
+  // The failure names the requests still out and the dev server's last log lines
+  // (lib/stall_report.js; the night of 2026-11-27).
+  const settled = (what, ms = 60000) => settle({ js, sleep, what, ms, tracker: requests });
   await send('Runtime.enable'); await send('DOM.enable');
+  // Network events for the tracker; nothing kept of their bodies (the page fetches STLs)
+  await send('Network.enable', { maxTotalBufferSize: 1024 * 1024, maxResourceBufferSize: 64 * 1024 });
   const blank = async (query = '') => {
     await send('Storage.clearDataForOrigin', { origin: new URL(BASE).origin, storageTypes: 'local_storage,session_storage' });
     await send('Page.navigate', { url: `${BASE}/${query ? '?' + query : ''}` });

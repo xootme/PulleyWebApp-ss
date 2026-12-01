@@ -322,6 +322,18 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "    runs = [(h, h, []) for h in names]"),
     "roundtrip_ui: a slice starts at its first design": ("tests/browser/roundtrip_ui.js",
         "  for (let d = FIRST; d < FIRST + DESIGNS; d++) {", "  for (let d = 0; d < FIRST + DESIGNS; d++) {"),
+    # a page that never settles says what was out (the owner's "pulley night diag b", 2026-11-30)
+    "stall report: a finished request is no longer out": ("tests/browser/lib/stall_report.js",
+        "        case 'Network.loadingFinished':\n", ""),
+    "stall report: each request's age": ("tests/browser/lib/stall_report.js",
+        "ageS: (at - r.sent) / 1000,", "ageS: 0,"),
+    "stall report: the failure quotes the server's log": ("tests/browser/lib/stall_report.js",
+        "                                 log: logTail(logFile) }));", "                                 log: logTail(null) }));"),
+    "harnesses: a harness is told its server's log": ("tools/harnesses.py",
+        "['node', f'tests/browser/{name}.js', base, *args], with_log(env, folder), results)",
+        "['node', f'tests/browser/{name}.js', base, *args], env, results)"),
+    "roundtrip_ui: every CDP message reaches the tracker": ("tests/browser/roundtrip_ui.js",
+        "    requests.event(m);\n", ""),
     # measure first ships dark (cct_common 0.62.0): both switches off until the owner turns them on
     "measure: the page carries the tag": ("templates/index.html",
         '  {{ cct_analytics() if cct_analytics is defined else "" }}\n', "\n"),

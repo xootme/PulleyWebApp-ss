@@ -70,14 +70,28 @@ def free_port():
         return s.getsockname()[1]
 
 
+def server_log(folder: Path) -> Path:
+    """The log of the dev server started in `folder`: a line for each request it answered."""
+    return folder / 'server.log'
+
+
+def with_log(env, folder: Path):
+    """`env` for a harness on the server started in `folder`: HARNESS_SERVER_LOG names that
+    server's log, which roundtrip_ui quotes when a page never settles (tests/browser/lib/stall_report.js; the
+    owner's "pulley night diag b", 2026-11-30)."""
+    return {**env, 'HARNESS_SERVER_LOG': str(server_log(folder))}
+
+
 def start_server(folder: Path, env, extra=None):
     """A dev server on a free port logging into `folder`. Returns (process, base URL); the base
     is None if it never answered."""
     port = free_port()
-    log = open(folder / 'server.log', 'w', encoding='utf-8')
+    log = open(server_log(folder), 'w', encoding='utf-8')
+    # unbuffered, so a harness reading the log mid-run sees every line written so far
     server = subprocess.Popen([PY, 'app.py', '--port', str(port), '--no-debug'], cwd=ROOT,
                               stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                              env={**env, 'PULLEY_LOG_DIR': str(folder), **(extra or {})})
+                              env={**env, 'PULLEY_LOG_DIR': str(folder), 'PYTHONUNBUFFERED': '1',
+                                   **(extra or {})})
     server.log = log
     base = f'http://127.0.0.1:{port}'
     for _ in range(240):
@@ -228,9 +242,10 @@ def harness(name, base, folder: Path, env, results, label=None, args=()):
     """One harness (or `label`, a slice of it with `args`); tokens_ui, designs_ui and admin_ui on a
     server of their own in a fresh folder."""
     if name == 'tokens_off':
-        return run(name, ['node', 'tests/browser/tokens_ui.js', base, str(folder), PY, 'off'], env, results)
+        return run(name, ['node', 'tests/browser/tokens_ui.js', base, str(folder), PY, 'off'],
+                   with_log(env, folder), results)
     if name not in ('tokens_ui', 'designs_ui', 'admin_ui'):
-        return run(label or name, ['node', f'tests/browser/{name}.js', base, *args], env, results)
+        return run(label or name, ['node', f'tests/browser/{name}.js', base, *args], with_log(env, folder), results)
     own = Path(tempfile.mkdtemp(prefix=f'{name}-', dir=folder))
     extra = {'TOKENS_ENABLED': '1'}
     if name in ('tokens_ui', 'designs_ui'):
@@ -251,7 +266,7 @@ def harness(name, base, folder: Path, env, results, label=None, args=()):
         if own_base is None:
             results.append((name, False, 'its dev server never answered'))
             return
-        run(name, ['node', f'tests/browser/{name}.js', own_base, *args], env, results)
+        run(name, ['node', f'tests/browser/{name}.js', own_base, *args], with_log(env, own), results)
     finally:
         stop(server)
 
