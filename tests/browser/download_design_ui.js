@@ -25,6 +25,7 @@ const WRITE = process.argv.includes('--write');
 const ROOT = path.join(__dirname, '..', '..');
 const PY = process.env.PYTHON || path.join(ROOT, '.venv314', 'Scripts', 'python.exe');
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const { CHROME_FLAGS } = require('./lib/chrome_flags');
 // WebGL in software (SwiftShader), not the GPU: msi's GPU, run over ssh at night, lost contexts
 // until Chrome blocked WebGL for the page, failing whichever harness needed the 3D view next
 // (undo_ui 10-28, bore_ui 10-29); the same runs here passed.
@@ -32,8 +33,8 @@ const SOFTWARE_GL = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 // Chrome picks a free debug port and writes it to DevToolsActivePort: harnesses run side by side
 const devPort = () => { try { return Number(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch (e) { return 0; } };
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cdp-dlfiles-'));
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', ...SOFTWARE_GL,
-  `--user-data-dir=${profile}`, '--no-first-run', '--window-size=1500,1000', 'about:blank']);
+const chrome = spawn(CHROME, [...CHROME_FLAGS, ...SOFTWARE_GL,
+  `--user-data-dir=${profile}`, '--window-size=1500,1000', 'about:blank']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); };

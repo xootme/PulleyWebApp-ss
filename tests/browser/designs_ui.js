@@ -23,12 +23,13 @@ const fs = require('fs');
 const [BASE, LOGDIR, PY] = process.argv.slice(2);
 const ERRLOG = path.join(LOGDIR, 'server_errors.log');
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const { CHROME_FLAGS } = require('./lib/chrome_flags');
 const SOFTWARE_GL = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cdp-designs-'));
 const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'cdp-designs-dl-'));
 const devPort = () => { try { return Number(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch (e) { return 0; } };
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', ...SOFTWARE_GL,
-  `--user-data-dir=${profile}`, '--no-first-run', '--window-size=1400,1000', 'about:blank']);
+const chrome = spawn(CHROME, [...CHROME_FLAGS, ...SOFTWARE_GL,
+  `--user-data-dir=${profile}`, '--window-size=1400,1000', 'about:blank']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); };

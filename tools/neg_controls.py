@@ -334,6 +334,12 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "['node', f'tests/browser/{name}.js', base, *args], env, results)"),
     "roundtrip_ui: every CDP message reaches the tracker": ("tests/browser/roundtrip_ui.js",
         "    requests.event(m);\n", ""),
+    # every harness's Chrome starts without component updates (the owner's "msi a", 2026-12-02)
+    "chrome flags: no component updates": ("tests/browser/lib/chrome_flags.js",
+        "  '--disable-component-update',\n", ""),
+    "chrome flags: every harness takes the shared list": ("tests/browser/roundtrip_ui.js",
+        "const chrome = spawn(CHROME, [...CHROME_FLAGS, ...SOFTWARE_GL,",
+        "const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', ...SOFTWARE_GL,"),
     # measure first ships dark (cct_common 0.62.0): both switches off until the owner turns them on
     "measure: the page carries the tag": ("templates/index.html",
         '  {{ cct_analytics() if cct_analytics is defined else "" }}\n', "\n"),

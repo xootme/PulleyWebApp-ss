@@ -33,6 +33,7 @@ HARNESS_RULES = [
     ("cct_common/*", ALL), ("geometry/pulley_geometry.py", ALL), ("geometry/pulley_validation.py", ALL),
     ("tests/browser/cdp*.js", ALL),
     ("tests/browser/lib/stall_report.js", ["roundtrip_ui"]),
+    ("tests/browser/lib/chrome_flags.js", ALL),
     ("static/three.module.js", ["turn_ui", "download_design_ui"]), ("static/jsm/*", ["turn_ui"]),
     ("geometry/belt_motion.py", ["turn_ui"]), ("geometry/belt_specs.py", ["dims_ui", "turn_ui"]),
     ("geometry/set_screw.py", ["screw_ui", "roundtrip_ui"]), ("geometry/captured_nut_hub.py", ["screw_ui"]),
