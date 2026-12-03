@@ -99,7 +99,7 @@ def test_the_agent_sends_the_whole_design_with_every_file():
     caller's whole design, so a single belt's files aren't only its profile."""
     from agent import files
     q = {"family": "HTD", "pitch": "5M", "teeth": "20", "bore": "8", "belt_height": "15",
-         "hub_od": "22", "hub_height": "8"}
+         "clearance_height": "2", "hub_od": "22", "hub_height": "8"}   # (left out, the face is filled in)
     out = files(q, ["pulley1", "belt"], ["stl", "svg", "dxf"])
     assert out and all(json.loads(params["design"]) == q for _pt, _fmt, _path, params, _name in out)
 

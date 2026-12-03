@@ -264,14 +264,15 @@ def test_a_hub_wider_than_the_pulley_gets_a_full_top_flange():
 @ss_only
 def test_small_step_wide_hub_top_flange_is_not_inside_out(client, monkeypatch):
     from exporters.step_worker_ss import _binary_version
-    from step_checks import problems, solids, stl_volume
+    from step_checks import nominal_bores, problems, solids, stl_volume
     r = _step(client, monkeypatch, WIDE_HUB)
     assert r.status_code == 200, r.data[:200]
     assert len(solids(r.data)) == 4                        # body, top flange, bottom flange, hub
     # small_step before 0.13.0 raises a captured nut's hub 0.5 mm above the
     # app's (0.13.0 drops that to 0.01, the owner 2026-10-12): +3 % here.
     rel = 0.01 if _binary_version(_ss_bin()) >= (0, 13, 0) else 0.04
-    stl = stl_volume(client.get('/download/stl', query_string=WIDE_HUB).data)
+    with nominal_bores():                                   # the STEP's holes are nominal
+        stl = stl_volume(client.get('/download/stl', query_string=WIDE_HUB).data)
     assert problems(r.data, stl, rel) == []
 
 

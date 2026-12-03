@@ -74,9 +74,11 @@ def test_check_and_its_autofix_as_parameters(client):
 
 def test_autofix_face_width_is_not_a_float_tenth_over(client):
     """An L drive: 14.3 mm minimum face for a 10 mm belt is 4.3 mm of extra
-    face, as the page says, not the 4.4 that float rounding gave."""
+    face, as the page says, not the 4.4 that float rounding gave. The face sent as the belt's
+    width alone: left out, it is already the standard's (FRC gap 3)."""
     d = client.post('/api/v1/check', json={"params": {"family": "Imperial", "pitch": "L", "teeth": 20,
-                                                      "dual": True, "p2_teeth": 30}}).get_json()
+                                                      "dual": True, "p2_teeth": 30,
+                                                      "clearance_height": 0}}).get_json()
     assert d['pulleys'][0]['face_width_min'] == 14.3
     assert d['fix']['params']['clearance_height'] == 4.3
 

@@ -82,9 +82,9 @@ def test_an_agent_gets_all_three_and_each_clears_it(client):
             'hub_screw_count': 1, 'hub_screw_size': 'M3', 'hub_screw_hold': 'nut',
             'flange_enabled': True, 'flange_3dprint': True, 'flange_top_separate': False}
     d = client.post('/api/v1/check', json={'params': base}).get_json()
-    assert [f['params'] for f in d['fixes']] == [{'clearance_height': 1.1, 'hub_od': 19.5},
-                                                 {'clearance_height': 1.1, 'hub_screw_hold': 'thread'},
-                                                 {'clearance_height': 1.1, 'flange_top_separate': True}]
+    # the face left out is the standard's already (FRC gap 3), so no fix carries it
+    assert [f['params'] for f in d['fixes']] == [{'hub_od': 19.5}, {'hub_screw_hold': 'thread'},
+                                                 {'flange_top_separate': True}]
     assert d['fix'] == d['fixes'][0] and 'fix_b' not in d
     for f in d['fixes']:
         r = client.post('/api/v1/check', json={'params': {**base, **f['params']}})

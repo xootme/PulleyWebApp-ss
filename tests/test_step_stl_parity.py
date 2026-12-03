@@ -101,14 +101,15 @@ def cadquery_backend(monkeypatch):
                               'keyway-wider-than-bore', 'big-spoked-rim-arc', 'two-nuts-over-spokes',
                               'metal-plates-fitted-spokes', 'nub-sockets-over-hub'])
 def test_step_and_stl_are_the_same_pulley(cadquery_backend, cfg):
-    stl = _load_stl(_fetch('/download/stl', cfg))
-    stl_volume = stl.volume
-    if cfg.get('flange_enabled') == '1' and cfg.get('flange_3dprint') == '0':
-        # pulley + plates in one file, touching where the plates sit: not one
-        # closed surface, but the volumes still add up
-        stl_volume -= _load_stl(_fetch('/download/flange-stl', cfg)).volume
-    else:
-        assert stl.is_watertight
+    from step_checks import nominal_bores
+    metal = cfg.get('flange_enabled') == '1' and cfg.get('flange_3dprint') == '0'
+    if not metal:
+        # (pulley + plates in one file touch where the plates sit: not one closed surface)
+        assert _load_stl(_fetch('/download/stl', cfg)).is_watertight
+    with nominal_bores():   # the STEP's holes are nominal; the STL's grow by the compensation
+        stl_volume = _load_stl(_fetch('/download/stl', cfg)).volume
+        if metal:           # the volumes still add up: the plates come off
+            stl_volume -= _load_stl(_fetch('/download/flange-stl', cfg)).volume
     with tempfile.NamedTemporaryFile(suffix='.step', delete=False) as f:
         f.write(_fetch('/download/step', cfg))
     step_volume = _step_mesh_volume(Path(f.name))

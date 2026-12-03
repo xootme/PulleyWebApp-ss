@@ -29,14 +29,17 @@ def _params(families: dict, screw_sizes: list) -> list:
         P("family", "enum", "Belt profile family", choices=tuple(families), default="HTD", group="Belt"),
         P("pitch", "enum", "Belt pitch within the family", choices_by=pitch_by, default="5M", group="Belt"),
         P("belt_height", "number", "Belt width", unit="mm", min=1, max=200, default=10, group="Belt"),
-        P("clearance_height", "number", "Extra face width beyond the belt (the page defaults it to the "
-          "belt standard's minimum face width)", unit="mm", min=0, max=50, default=0, group="Belt"),
+        P("clearance_height", "number", "Extra face width beyond the belt. Left out, it is what the belt "
+          "standard asks for over the belt width (for flanged or unflanged pulleys), as the page sets it; "
+          "a value you send is kept, and check warns if the face is narrower than the standard asks",
+          unit="mm", min=0, max=50, group="Belt"),
         P("teeth", "integer", "Number of teeth", min=8, max=500, default=20, group=size, per_part=True),
         P("bore", "number", "Round bore diameter (0: none; a spline or hex bar sets the bore itself)", unit="mm",
           min=0, max=300, default=8, group=size, per_part=True),
         P("print_extra", "number", "3D-print compensation (also called horizontal expansion, which most "
-          "3D printer slicers can set): tooth profile offset; for a splined or hex "
-          "bore the STL's bore grows by it (STEP, SVG, DXF stay nominal). 0 to 1.00 mm in every tool, "
+          "3D printer slicers can set): tooth profile offset; in the STL every bore (round, D-flat, keyway, "
+          "spline or hex) and the hub's set-screw holes grow by it (STEP, SVG, DXF stay nominal). "
+          "0 to 1.00 mm in every tool, "
           "and less for small teeth: each tooth keeps at least half its width", unit="mm",
           min=COMPENSATION_MIN_MM, max=COMPENSATION_MAX_MM, default=0, group=size, per_part=True),
         P("clearance_preset", "enum", "Tooth clearance", choices=("TIGHT", "STANDARD", "LOOSE", "CUSTOM"),
@@ -279,11 +282,36 @@ def _belt_centre(query: dict) -> dict:
     return dict(query, center_distance=_wire_number(centre))
 
 
+def _face_width(query: dict) -> dict:
+    """clearance_height left out: the face as wide as the belt standard asks (the page's own
+    default for a new design, its Dimensions panel's "Minimum face width"), the widest any
+    pulley of the design needs, flanged or not; belt/20 for a profile with no published
+    figure. An agent that didn't name it got a face exactly the belt's width, and check
+    warned on every 9 and 15 mm HTD pulley (the owner's "gaps recs", 2026-12-02, FRC gap 3).
+    A value sent is kept as it is, and check still warns when it's too narrow."""
+    if query.get("clearance_height") not in (None, ""):
+        return query
+    from app import PULLEY_SPECS, _resolve_key, _safe_float
+    from cct_common.agent_api import _wire_number
+    from geometry import belt_specs as bs
+    key = _resolve_key(query.get("family", "HTD"), query.get("pitch", "5M"))
+    if key is None or key not in PULLEY_SPECS:
+        return query                                   # check refuses the profile itself
+    belt_w = max(1.0, _safe_float(query.get("belt_height"), 10.0))
+    pfxs = ("", "p2_") if query.get("dual") == "true" else ("",)
+    needs = [f.value - belt_w for f in (bs.min_face_width(key, belt_w, query.get(f"{pfx}flange_enabled") == "1")
+                                        for pfx in pfxs) if f is not None]
+    # as the Auto-fix rounds it: up to 0.1 mm, after rounding off the float's noise
+    extra = (math.ceil(round(max(needs) * 10, 6)) / 10 if needs
+             else math.floor(belt_w / 20 * 10 + 0.5) / 10)
+    return dict(query, clearance_height=_wire_number(min(50.0, max(0.0, extra))))
+
+
 def check(query: dict) -> dict:
     from app import _dimensions, _spline_of, _spoke_fit
     from cct_common import splines
     from geometry import labels
-    query = _belt_centre(query)
+    query = _face_width(_belt_centre(query))
     try:                                 # the page's cap for these teeth, as the downloads hold it
         labels.compensation(query)
     except labels.SettingError as e:
@@ -313,7 +341,7 @@ def check(query: dict) -> dict:
 def files(query: dict, parts: list, formats: list) -> list:
     from app import PULLEY_SPECS, _resolve_key, _spline_of
     from geometry.pulley_geometry import BELT_FAMILIES, correct_center_distance
-    query = _belt_centre(query)
+    query = _face_width(_belt_centre(query))
     dual = query.get("dual") == "true"
     has_belt = query.get("family", "HTD") in BELT_FAMILIES
     family, pitch = query.get("family", "HTD"), query.get("pitch", "5M")

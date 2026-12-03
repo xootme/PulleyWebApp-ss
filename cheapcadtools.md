@@ -315,18 +315,20 @@ Expected response: HTTP 200, empty body.
 
 ## FreeCAD Addin — Install Location
 
+(Archived: the old add-ins were archived on 2026-12-02 (CCT_Addins\archive\FreeCAD\TimingPulley, CCT_Addins\archive\fusion360\TimingPulley; their GitHub repos are archived too). Kept for history; the new add-ins live in CCT_Addins.)
+
 *   **FreeCAD version:** 1.1 (installed at `C:\Program Files\FreeCAD 1.1`)
 *   **Mod directory:** `C:\Users\cmyer\AppData\Roaming\FreeCAD\v1-1\Mod\`
-*   **Addon source:** `C:\Users\cmyer\Documents\CCT_Addins\FreeCAD\TimingPulley\`
+*   **Addon source:** `C:\Users\cmyer\Documents\CCT_Addins\archive\FreeCAD\TimingPulley\`
 *   **Reinstall command:**
     ```powershell
-    Copy-Item "C:\Users\cmyer\Documents\CCT_Addins\FreeCAD\TimingPulley" `
+    Copy-Item "C:\Users\cmyer\Documents\CCT_Addins\archive\FreeCAD\TimingPulley" `
               "C:\Users\cmyer\AppData\Roaming\FreeCAD\v1-1\Mod\TimingPulley" `
               -Recurse -Force
     ```
 
 ## FreeCAD Addin — Key URLs
-*   **`_PAID_URL`** in `C:\Users\cmyer\Documents\CCT_Addins\FreeCAD\TimingPulley\cct_pulley\panel.py` line 18:
+*   **`_PAID_URL`** in `C:\Users\cmyer\Documents\CCT_Addins\archive\FreeCAD\TimingPulley\cct_pulley\panel.py` line 18:
     `https://cheapcadtools.com/product/freecad-timing-pulley-addin/`
     (Updated from the old `/tools/pulleys` URL — "Get Paid App" button now goes to the WooCommerce purchase page.)
 *   **Free app URL** (hardcoded in `_open_free`): `https://cheapcadtools.com/tools/pulleys`

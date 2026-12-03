@@ -137,22 +137,27 @@ def _screw_nut(screw_dia_mm: float, set_screw=None):
     return _nut_dims(screw_dia_mm)
 
 
-def _screw_hole_cutter(screw_dia_mm: float, length: float, set_screw=None) -> trimesh.Trimesh:
+def _screw_hole_cutter(screw_dia_mm: float, length: float, set_screw=None,
+                       print_mm: float = 0.0) -> trimesh.Trimesh:
     """A set-screw hole cutter along Z, centred on the origin; callers turn it
     onto the radial X axis. The hole is set_screw.hole (ADR-013: a
     self-tapping bore, a nut's clearance hole, or an insert's hole), else
     the nominal diameter older designs were cut with. A hex bore stands
     corner-up (cct_common.screws.hex_hole_outline, as small_step cuts it), so
-    its roof prints without support."""
+    its roof prints without support. print_mm, the 3D Print Compensation, widens it by that much
+    all round (the STL only; the owner's "gaps recs", 2026-12-02)."""
     hole = set_screw.hole if set_screw is not None else {"shape": "circle", "diameter": screw_dia_mm}
+    grow = max(0.0, float(print_mm or 0.0))
     if hole["shape"] == "hex":
         # The callers turn +Z onto +X about Y: this X becomes the part's -Z
         # (the outline's `along`), this Y stays the hole's `across`.
         hexagon = ShapelyPolygon([(-along, across) for across, along in screws.hex_hole_outline(hole["flats"])])
+        if grow > 0.0:
+            hexagon = hexagon.buffer(grow, join_style=2, mitre_limit=4.0)
         cutter = trimesh.creation.extrude_polygon(hexagon, length)
         cutter.apply_translation([0.0, 0.0, -length / 2.0])
         return cutter
-    return trimesh.creation.cylinder(radius=hole["diameter"] / 2.0, height=length, sections=32)
+    return trimesh.creation.cylinder(radius=hole["diameter"] / 2.0 + grow, height=length, sections=32)
 
 
 def _make_frustum(r_bottom: float, r_top: float, height: float, sections: int = 32):
@@ -320,7 +325,8 @@ def _spline_slot_h(spline, bore_mm: float) -> float:
 
 def _build_bore_2d(bore_mm: float, flat_depth_mm: float = 0.0,
                    keyway_w_mm: float = 0.0, keyway_h_mm: float = 0.0,
-                   sections: int = _BORE_SECTIONS, spline=None, printed: bool = False):
+                   sections: int = _BORE_SECTIONS, spline=None, printed: bool = False,
+                   print_mm: float = 0.0):
     """Return a Shapely polygon for the full bore cross-section.
 
     Starts as a circle (or D-flat chord if flat_depth_mm > 0), then unions a
@@ -331,6 +337,10 @@ def _build_bore_2d(bore_mm: float, flat_depth_mm: float = 0.0,
     guaranteed to match.
 
     Returns None when bore_mm <= 1.0 mm.
+
+    printed: the STL's hole, grown by the 3D Print Compensation (a spline's from its own
+    dict, any other bore by print_mm; the owner's "gaps recs", 2026-12-02). Drawings and
+    STEP leave it out and stay nominal.
     """
     sp = _as_spline(spline)
     if sp is not None:
@@ -360,6 +370,8 @@ def _build_bore_2d(bore_mm: float, flat_depth_mm: float = 0.0,
         if isinstance(merged, _MP):
             merged = max(merged.geoms, key=lambda g: g.area)
         poly = shapely_orient(merged, sign=1.0)
+    if printed and print_mm and print_mm > 0.0:      # square to every face, corners kept sharp
+        poly = shapely_orient(_largest_poly(poly.buffer(print_mm, join_style=2, mitre_limit=4.0)), sign=1.0)
     return poly
 
 
@@ -569,7 +581,8 @@ def _add_hub_and_bore(body: trimesh.Trimesh,
                       set_screw=None,
                       lobe_cone_mm: float = 0.0,
                       spline=None,
-                      cuts_out: list = None) -> trimesh.Trimesh:
+                      cuts_out: list = None,
+                      print_mm: float = 0.0) -> trimesh.Trimesh:
     """
     Union a hub boss onto `body`, subtract the bore through the full height,
     then optionally drill radial set-screw holes and (for captured_nut=True)
@@ -704,7 +717,7 @@ def _add_hub_and_bore(body: trimesh.Trimesh,
     # ── Bore + keyway (_build_bore_2d is the single source of truth) ─────────
     if R_bore > 0.5:
         bore_2d = _build_bore_2d(bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline=spline,
-                                 printed=True)
+                                 printed=True, print_mm=print_mm)
         if bore_2d is not None:
             extra  = 0.5
             bore_h = total_height + extra * 2
@@ -761,7 +774,7 @@ def _add_hub_and_bore(body: trimesh.Trimesh,
 
         for angle in screw_angles:
             # ── Radial screw hole ─────────────────────────────────────────────
-            hole = _screw_hole_cutter(screw_dia_mm, hole_len, set_screw)
+            hole = _screw_hole_cutter(screw_dia_mm, hole_len, set_screw, print_mm=print_mm)
             hole.apply_transform(
                 trimesh.transformations.rotation_matrix(math.pi / 2, [0, 1, 0]))
             hole.apply_translation([hole_cx, 0.0, z_screw])
@@ -963,7 +976,8 @@ def generate_pulley_stl(
                                set_screw=set_screw,
                                lobe_cone_mm=_lobe_cone_stl,
                                spline=spline,
-                               cuts_out=cuts_out)
+                               cuts_out=cuts_out,
+                               print_mm=print_extra_mm)
     return result.export(file_type='stl')
 
 
@@ -2055,7 +2069,7 @@ def _build_pulley_mesh(family, pitch, num_teeth, bore_mm, belt_height_mm,
 
     # ── 2D bore cross-section (D-shaped / keyway / round) ────────────────────
     bore_2d = _build_bore_2d(bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline=spline,
-                             printed=True)
+                             printed=True, print_mm=print_extra_mm)
 
     # ── Belt section: outer toothed profile minus bore hole ───────────────────
     outline, _R_OD_mesh, _ = _build_outline_points(
@@ -2246,7 +2260,7 @@ def _build_pulley_mesh(family, pitch, num_teeth, bore_mm, belt_height_mm,
             hole_cx  = (R_hub + r_in) / 2.0
 
         for angle in screw_angles:
-            hole = _screw_hole_cutter(screw_dia_mm, hole_len, set_screw)
+            hole = _screw_hole_cutter(screw_dia_mm, hole_len, set_screw, print_mm=print_extra_mm)
             hole.apply_transform(trimesh.transformations.rotation_matrix(math.pi / 2, [0, 1, 0]))
             hole.apply_translation([hole_cx, 0.0, z_screw])
             if abs(angle) > 1e-9:

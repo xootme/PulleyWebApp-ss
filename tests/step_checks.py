@@ -21,10 +21,12 @@ every edge is walked once each way by the loops of its two faces.
                             [] for a good file, else what's wrong, in words
     reference_volume(client, query, n)
                             pulley n's STL volume, plus its separate top flange's
+    nominal_bores()         a with-block: STLs made in it keep their holes at the drawn size
 """
 from __future__ import annotations
 
 import collections
+import contextlib
 import os
 import re
 import tempfile
@@ -145,17 +147,36 @@ def _pulley_query(query: dict, n: int) -> dict:
     return out
 
 
+@contextlib.contextmanager
+def nominal_bores():
+    """STLs made inside keep every bore and set-screw hole at its drawn size, as the STEP has
+    them. 3D Print Compensation grows those holes in the STL only (STEP, SVG and DXF stay
+    nominal: the owner's "gaps recs", 2026-12-02, FRC gap 5), so a STEP is measured against
+    this STL. A spline's or hex bar's growth comes from its own settings and stays (ADR-017).
+    test_frc_gaps.py checks the growth itself."""
+    from exporters import step_exporter as se
+    bore, hole = se._build_bore_2d, se._screw_hole_cutter
+    se._build_bore_2d = lambda *a, **k: bore(*a, **{**k, 'print_mm': 0.0})
+    se._screw_hole_cutter = lambda *a, **k: hole(*a, **{**k, 'print_mm': 0.0})
+    try:
+        yield
+    finally:
+        se._build_bore_2d, se._screw_hole_cutter = bore, hole
+
+
 def reference_volume(client, query: dict, n: int) -> float:
     """What pulley n's STEP should hold, from the app's STLs: the pulley's own
     STL, plus its top flange's when that's printed as a separate part (its own
     file, /download/flange-stl, while the STEP carries it as a product of its
-    own). Missing that flange made four sample pulleys look 7-22 % heavy."""
+    own). Missing that flange made four sample pulleys look 7-22 % heavy.
+    Both made with their holes nominal, as the STEP's are (nominal_bores)."""
     pfx = 'p2_' if n == 2 else ''
-    r = client.get('/download/stl', query_string=dict(query, pulley=str(n)))
-    assert r.status_code == 200, r.data[:200]
-    vol = stl_volume(r.data)
-    if all(query.get(pfx + k) == '1' for k in ('flange_enabled', 'flange_3dprint', 'flange_top_separate')):
-        f = client.get('/download/flange-stl', query_string=dict(_pulley_query(query, n), flange_which='top'))
-        assert f.status_code == 200, f.data[:200]
-        vol += stl_volume(f.data)
+    with nominal_bores():
+        r = client.get('/download/stl', query_string=dict(query, pulley=str(n)))
+        assert r.status_code == 200, r.data[:200]
+        vol = stl_volume(r.data)
+        if all(query.get(pfx + k) == '1' for k in ('flange_enabled', 'flange_3dprint', 'flange_top_separate')):
+            f = client.get('/download/flange-stl', query_string=dict(_pulley_query(query, n), flange_which='top'))
+            assert f.status_code == 200, f.data[:200]
+            vol += stl_volume(f.data)
     return vol

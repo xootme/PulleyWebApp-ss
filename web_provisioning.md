@@ -224,24 +224,10 @@ investigating.
 - [ ] Heavy payload tests passed without `[ERR]` flags (`--heavy`)
 - [ ] `Perf_History.csv` staged for commit
 
-#### 4c — CAD addin unit tests
+#### 4c — CAD addin unit tests (retired)
 
-These tests run without FreeCAD or Fusion 360 installed and verify the server
-lifecycle pattern used by both CAD addins (check → start → stop).
-
-```bash
-python -m pytest "C:\Users\cmyer\Documents\CCT_Addins\FreeCAD\TimingPulley\tests" -v
-```
-
-All 5 tests must pass. They cover:
-- Server already running → `_proc` stays `None`, is never terminated on exit
-- `stop_if_we_started()` with `_proc = None` → silent no-op
-- EXE present and not running → process launched, terminated on stop
-- EXE missing → returns `False`, nothing spawned
-- EXE launched but never responds (8 s timeout) → `_proc` still set so cleanup can terminate it
-
-**Checklist:**
-- [ ] All 5 addin lifecycle tests passed (exit 0)
+Dropped from `deploy.py`: the old add-ins were archived on 2026-12-02 (CCT_Addins\archive\FreeCAD\TimingPulley, CCT_Addins\archive\fusion360\TimingPulley; their GitHub repos are archived too). Their tests covered the desktop server lifecycle,
+retired 2026-12-01. The new add-ins are tested in CCT_Addins, from its own `nightly.json`.
 
 ### Step 5 — Commit and push
 

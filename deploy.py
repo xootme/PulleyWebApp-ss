@@ -24,7 +24,6 @@ Steps:
     3  Confirm schema unchanged (or updated)
     4a Run full test suite            [hard gate — auto-aborts on failure]
     4b Run benchmarks + concurrency   [pauses if regressions detected]
-    4c Run CAD addin unit tests       [hard gate — auto-aborts on failure]
     5  Commit and push                → Render web app live in ~2 min
     6  Generate deploy report, commit report
     7  Build + publish desktop release via build_release_ss.py  [runs by default]
@@ -42,7 +41,6 @@ if hasattr(sys.stdout, 'reconfigure'):
 
 PYTHON = os.path.join(os.path.dirname(__file__), '.venv314', 'Scripts', 'python.exe')
 ROOT   = os.path.dirname(os.path.abspath(__file__))
-ADDIN_TESTS = r'C:\Users\cmyer\Documents\CCT_Addins\FreeCAD\TimingPulley\tests'
 
 # ── CLI args ──────────────────────────────────────────────────────────────────
 _fast_mode         = '--fast'         in sys.argv
@@ -240,13 +238,6 @@ if ratio_problem:
     pause('Proceed anyway? [y/n] ')
 else:
     print('\n[OK] Gunicorn ratios OK.')
-
-
-# ── Step 4c — CAD addin tests ─────────────────────────────────────────────────
-
-banner('STEP 4c — CAD addin unit tests')
-hard_gate('Addin tests', f'python -m pytest "{ADDIN_TESTS}" -v', timeout=60)
-print('\n[OK] All 5 addin tests passed.')
 
 
 # ── Step 5 — Commit and push ──────────────────────────────────────────────────

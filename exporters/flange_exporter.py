@@ -106,7 +106,7 @@ def _open_for_ring(mesh, spline, face, printed=True):
 
 
 def _revolve_through_bore(profile, sections, bore_mm, flat_depth_mm=0.0, keyway_w_mm=0.0,
-                          keyway_h_mm=0.0, spline=None):
+                          keyway_h_mm=0.0, spline=None, print_mm=0.0):
     """Revolve a flange profile and cut the bore profile through it. Profile
     points on the bore radius move _BORE_OVERCUT inward first, so the cutter
     alone makes the bore (see _BORE_OVERCUT)."""
@@ -114,11 +114,12 @@ def _revolve_through_bore(profile, sections, bore_mm, flat_depth_mm=0.0, keyway_
     if r_bore > _BORE_OVERCUT:
         profile = [(r - _BORE_OVERCUT if r <= r_bore + 1e-9 else r, z) for r, z in profile]
     mesh = _revolve_polygon(profile, sections)
-    return _subtract_bore_profile(mesh, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline)
+    return _subtract_bore_profile(mesh, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline,
+                                  print_mm=print_mm)
 
 
 def _subtract_bore_profile(mesh, bore_mm, flat_depth_mm=0.0, keyway_w_mm=0.0, keyway_h_mm=0.0,
-                           spline=None):
+                           spline=None, print_mm=0.0):
     """Subtract the bore profile (circle + D-flat/keyway, or a spline) through a flange mesh.
 
     Uses _build_bore_2d from step_exporter as the single source of truth so the
@@ -126,7 +127,7 @@ def _subtract_bore_profile(mesh, bore_mm, flat_depth_mm=0.0, keyway_w_mm=0.0, ke
     """
     from exporters.step_exporter import _build_bore_2d
     bore_2d = _build_bore_2d(bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline=spline,
-                             printed=True)
+                             printed=True, print_mm=print_mm)
     if bore_2d is None:
         return mesh
     try:
@@ -237,7 +238,7 @@ def generate_3dprint_flange_stl(
         # the bore's own shape through it where its hole is the bore (no hub /
         # spokes): a spline's or a key's slots go on through, as the bottom's
         top_mesh = _revolve_through_bore(prof, sections, bore_mm, flat_depth_mm, keyway_w_mm,
-                                         keyway_h_mm, spline)
+                                         keyway_h_mm, spline, print_mm=print_extra_mm)
         top_mesh = _open_for_ring(top_mesh, spline, 'top')
 
         if nubs_enabled:
@@ -282,7 +283,7 @@ def generate_3dprint_flange_stl(
         meshes.append(top_mesh)
 
     if which in ('bottom', 'both'):
-        bot_mesh = _revolve_through_bore([(r, -z) for r, z in prof_bot], sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline)
+        bot_mesh = _revolve_through_bore([(r, -z) for r, z in prof_bot], sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline, print_mm=print_extra_mm)
         meshes.append(_open_for_ring(bot_mesh, spline, 'bottom'))
 
     if len(meshes) == 1:
@@ -348,7 +349,7 @@ def generate_metal_flange_stl(
                                                r_tooth_OD=_R_gb, rim_depth_mm=rim_depth_mm)
         prof_top = profile_metal(r_inner_top, R_OD, rim_mm, angle_deg, plate_t, bend_mm)
         top_mesh = _revolve_through_bore(prof_top, sections, bore_mm, flat_depth_mm, keyway_w_mm,
-                                         keyway_h_mm, spline)
+                                         keyway_h_mm, spline, print_mm=print_extra_mm)
         top_mesh = _open_for_ring(top_mesh, spline, 'top', printed=False)
         top_mesh.apply_translation([0.0, 0.0, belt_height_mm])
 
@@ -356,7 +357,7 @@ def generate_metal_flange_stl(
                                                   r_tooth_OD=_R_gb, rim_depth_mm=rim_depth_mm)
         prof_bot = profile_metal(r_inner_bot, R_OD, rim_mm, angle_deg, plate_t, bend_mm)
         prof_bot_flipped = [(r, -z) for r, z in prof_bot]
-        bot_mesh = _revolve_through_bore(prof_bot_flipped, sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline)
+        bot_mesh = _revolve_through_bore(prof_bot_flipped, sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline, print_mm=print_extra_mm)
         bot_mesh = _open_for_ring(bot_mesh, spline, 'bottom', printed=False)
 
         result = trimesh.util.concatenate([top_mesh, bot_mesh])
@@ -373,12 +374,12 @@ def generate_metal_flange_stl(
 
     if which == 'top':
         mesh = _revolve_through_bore(prof, sections, bore_mm, flat_depth_mm, keyway_w_mm,
-                                     keyway_h_mm, spline)
+                                     keyway_h_mm, spline, print_mm=print_extra_mm)
         mesh = _open_for_ring(mesh, spline, 'top', printed=False)
         mesh.apply_translation([0.0, 0.0, belt_height_mm])
     else:
         prof_flipped = [(r, -z) for r, z in prof]
-        mesh = _revolve_through_bore(prof_flipped, sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline)
+        mesh = _revolve_through_bore(prof_flipped, sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline, print_mm=print_extra_mm)
         mesh = _open_for_ring(mesh, spline, 'bottom', printed=False)
 
     return mesh.export(file_type='stl')
@@ -929,7 +930,7 @@ def build_flange_meshes(
                     except Exception:
                         pass  # fall back to flange without nubs
 
-            top = _subtract_bore_profile(top, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline)
+            top = _subtract_bore_profile(top, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline, print_mm=print_extra_mm)
             if fp.get('top_separate', False):
                 # Float 10 mm above the hub top to reveal the nub face
                 top_z = belt_height_mm + hub_height_mm + 10.0
@@ -938,7 +939,7 @@ def build_flange_meshes(
             top.apply_translation([0.0, 0.0, top_z])
             meshes.append(top)
 
-            bot = _revolve_through_bore([(r, -z) for r, z in prof_bot], sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline)
+            bot = _revolve_through_bore([(r, -z) for r, z in prof_bot], sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline, print_mm=print_extra_mm)
             meshes.append(_open_for_ring(bot, spline, 'bottom'))
         else:
             plate_t = max(0.3, fp['plate_height_mm'])
@@ -948,7 +949,7 @@ def build_flange_meshes(
             r_inner_top = flange_inner_r_metal_top(bore_mm, hub_od_mm, spokes_enabled, spoke_hub_od_mm,
                                                    r_tooth_OD=_R_gb, rim_depth_mm=rim_depth_mm)
             prof_top = profile_metal(r_inner_top, R_OD, rim_r, angle, plate_t, bend_r)
-            top = _revolve_through_bore(prof_top, sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline)
+            top = _revolve_through_bore(prof_top, sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline, print_mm=print_extra_mm)
             top = _open_for_ring(top, spline, 'top', printed=False)
             top.apply_translation([0.0, 0.0, belt_height_mm])
             meshes.append(top)
@@ -957,7 +958,7 @@ def build_flange_meshes(
                                                       r_tooth_OD=_R_gb, rim_depth_mm=rim_depth_mm)
             prof_bot = profile_metal(r_inner_bot, R_OD, rim_r, angle, plate_t, bend_r)
             prof_bot = [(r, -z) for r, z in prof_bot]  # flip: bend faces down, contact face at Z=0
-            bot = _revolve_through_bore(prof_bot, sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline)
+            bot = _revolve_through_bore(prof_bot, sections, bore_mm, flat_depth_mm, keyway_w_mm, keyway_h_mm, spline, print_mm=print_extra_mm)
             meshes.append(_open_for_ring(bot, spline, 'bottom', printed=False))
 
         return meshes
