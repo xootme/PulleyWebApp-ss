@@ -322,6 +322,12 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "    runs = [(h, h, []) for h in names]"),
     "roundtrip_ui: a slice starts at its first design": ("tests/browser/roundtrip_ui.js",
         "  for (let d = FIRST; d < FIRST + DESIGNS; d++) {", "  for (let d = 0; d < FIRST + DESIGNS; d++) {"),
+    # the old add-ins' licensing routes stay retired (the owner's "licensing a", 2026-12-01)
+    "licensing: the old add-ins' routes are not registered": ("app.py",
+        "register_download_signal(app)  # default download_prefix='/download/' already matches\n",
+        "register_download_signal(app)  # default download_prefix='/download/' already matches\n"
+        "from cct_common.licensing import register_licensing_routes as _rl\n"
+        "_rl(app, admin_secret='', log_dir=_LOG_DIR, email_sender=_smtp_send)\n"),
     # a page that never settles says what was out (the owner's "pulley night diag b", 2026-11-30)
     "stall report: a finished request is no longer out": ("tests/browser/lib/stall_report.js",
         "        case 'Network.loadingFinished':\n", ""),

@@ -57,7 +57,7 @@ def _returns_within(fn, seconds=3):
     return not t.is_alive()
 
 
-@pytest.mark.parametrize('name', ['_request_count_lock', '_download_lock', '_subscribers_lock', '_purchases_lock'])
+@pytest.mark.parametrize('name', ['_request_count_lock', '_download_lock'])
 def test_a_worker_forked_while_a_lock_is_held_can_take_it(name):
     import app
 

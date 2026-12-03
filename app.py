@@ -694,15 +694,6 @@ def _label_agent_refusals(response):
     return response
 
 
-@app.route('/api/subscribers/<path:_>', methods=['OPTIONS'])
-def _subscribers_cors_preflight(_):
-    r = Response('', 204)
-    r.headers['Access-Control-Allow-Origin']  = '*'
-    r.headers['Access-Control-Allow-Headers'] = 'Authorization, Content-Type'
-    r.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
-    return r
-
-
 @app.after_request
 def _track_download(response):
     """Count every successful /download/* response.
@@ -4565,84 +4556,21 @@ def api_bug_report_file(filename):
     return send_file(path, as_attachment=True, download_name=safe, mimetype='text/plain')
 
 
-# ── Provision API ─────────────────────────────────────────────────────────────
-# ── Desktop app licence system ────────────────────────────────────────────────
-# Licence keys are sold via WooCommerce (cheapcadtools.com/shop).
-# On order completion WooCommerce calls /api/desktop/licence-import (Bearer PROVISION_SECRET).
-# The desktop app calls /api/desktop/activate on first run, then /api/desktop/verify
-# periodically. All of this — desktop licence activation, WooCommerce/LMFWC
-# import, Autodesk App Store entitlement/IPN/webhook — is registered via
-# cct_common.licensing.register_licensing_routes() near the bottom of this
-# file, once all the env-var constants below are defined.
-_WC_WEBHOOK_SECRET      = os.environ.get('WC_WEBHOOK_SECRET', '')
-_LMFWC_SITE_URL         = os.environ.get('LMFWC_SITE_URL', 'https://cheapcadtools.com')
-_LMFWC_CONSUMER_KEY     = os.environ.get('LMFWC_CONSUMER_KEY', '')
-_LMFWC_CONSUMER_SECRET  = os.environ.get('LMFWC_CONSUMER_SECRET', '')
-
-
-# /api/admin/licences (list/resend-email/reset) are registered via
-# cct_common.licensing below. The licence purchase confirmation email
-# template (formerly _send_licence_purchase_email) is now the
-# licence_email_body callable passed to register_licensing_routes().
-
-
-# Environment variables (set in Render dashboard):
-#   PROVISION_SECRET   — admin bearer token for /api/subscribers/add
-#   PULLEY_LICENCE_B64 — base64-encoded licence.lic (generated locally via prepare_release.py)
-#   PULLEY_LICENCE_EXPIRY — YYYY-MM-DD expiry date matching the licence
-#   PULLEY_APP_URL     — public URL to PulleyApp.zip (GitHub Release asset)
-
-import base64 as _base64
-
-_PROVISION_SECRET   = os.environ.get('PROVISION_SECRET', '')
-_LICENCE_B64        = os.environ.get('PULLEY_LICENCE_B64', '')
-_LICENCE_EXPIRY     = os.environ.get('PULLEY_LICENCE_EXPIRY', '')
-_APP_DOWNLOAD_URL   = os.environ.get('PULLEY_APP_URL', '')
-_APP_VERSION        = os.environ.get('PULLEY_APP_VERSION', '')
-_APP_CHANGELOG      = os.environ.get('PULLEY_APP_CHANGELOG', '')
-_RUNTIME_URL        = os.environ.get('PULLEY_RUNTIME_URL', '')
-_RUNTIME_VERSION    = os.environ.get('PULLEY_RUNTIME_VERSION', '')
-_AUTODESK_APP_ID    = os.environ.get('AUTODESK_APP_ID', '')   # set after App Store registration
-# Placeholders for future marketplace listings — not yet implemented. Once
-# PulleyApp is listed on the OnShape App Store / SolidWorks App Store, each
-# needs its own IPN/webhook route (mirroring /api/autodesk-ipn) and
-# entitlement check, following the same pattern as _AUTODESK_APP_ID above.
-_ONSHAPE_APP_ID      = os.environ.get('ONSHAPE_APP_ID', '')
-_SOLIDWORKS_APP_ID   = os.environ.get('SOLIDWORKS_APP_ID', '')
-# subscribers.json / purchases.json are written by cct_common.licensing
-# (register_licensing_routes below), but still read directly here for the
-# admin dashboard's health/subscribers/sales endpoints, which have no
-# equivalent in cct_common.licensing's route set.
-_SUBSCRIBERS_FILE   = os.path.join(_LOG_DIR, 'subscribers.json')
-_PURCHASES_FILE     = os.path.join(_LOG_DIR, 'purchases.json')
-_subscribers_lock   = threading.Lock()
-_purchases_lock     = threading.Lock()
-forksafe.renew_after_fork(globals(), '_subscribers_lock', '_purchases_lock')
-
-
-def _load_subscribers():
-    try:
-        if os.path.exists(_SUBSCRIBERS_FILE):
-            with open(_SUBSCRIBERS_FILE) as f:
-                return json.load(f)
-    except Exception:
-        pass
-    return {}
-
-
-# /api/provision, /api/autodesk-ipn, /api/woo-webhook, /api/subscribers/add,
-# /api/subscribers/remove are now registered via cct_common.licensing below
-# (register_licensing_routes). This also drops the dev backdoor
-# (backdoor_key == 'xoot') that used to bypass entitlement checks here.
+# ── The old add-ins' licensing (retired) ──────────────────────────────────────
+# /api/provision, /api/desktop/*, /api/admin/licences, /api/autodesk-ipn, /api/woo-webhook and
+# /api/subscribers/* (cct_common.licensing) are no longer registered: the owner, 2026-12-01,
+# "licensing a". On Cloud Run they granted nothing (none of their settings were set), but
+# /api/autodesk-ipn took unauthenticated posts and mailed a "subscription is active" welcome
+# to any address. The Fusion and FreeCAD add-ins are being rebuilt from scratch with their own
+# endpoints (CCT_Addins).
 
 
 # ── Admin dashboard ──────────────────────────────────────────────────────────
 # /admin is cct_common.admin (sign in as an ADMIN_EMAILS account), mounted
 # below once the accounts and bug-report stores exist. The bearer-token
 # /api/admin/* routes of the old admin_dashboard.html were retired
-# 2026-09-27 (health, metrics, queue, sales, bug-report admin, …); only
-# /api/admin/licences remains, registered with the desktop licensing
-# routes (cct_common.licensing) until the desktop build is retired.
+# 2026-09-27 (health, metrics, queue, sales, bug-report admin, …), and
+# /api/admin/licences with the desktop licensing routes on 2026-12-01.
 
 
 # ── Async Download with Job Queue ───────────────────────────────────────────
@@ -5285,9 +5213,8 @@ def queue_page():
 from cct_common.flask_shutdown import register_shutdown_route
 from cct_common.live_reload import register_live_reload
 from cct_common.flask_caching import (
-    register_etag_caching, register_admin_cors, register_download_signal,
+    register_etag_caching, register_download_signal,
 )
-from cct_common.licensing import register_licensing_routes
 register_shutdown_route(app)  # POST /api/shutdown — see cct_common/flask_shutdown.py
 register_live_reload(app)  # /api/_boot_id + /_cct_live_reload.js — see cct_common/live_reload.py
 # list/hash-lookup/delete/comment/github-close/github-sync — see
@@ -5295,68 +5222,7 @@ register_live_reload(app)  # /api/_boot_id + /_cct_live_reload.js — see cct_co
 # format (written by the local /api/report-bug route) directly.
 register_etag_caching(app, cacheable_prefixes=_CACHEABLE_PREFIXES,
                       build_time=BUILD_TIME, max_age=_CACHE_MAX_AGE)
-register_admin_cors(app, prefixes=('/api/subscribers/',))   # the desktop licence flow
 register_download_signal(app)  # default download_prefix='/download/' already matches
-
-
-def _licence_email_subject(key, order_id, valid_until):
-    return f'Your CheapCADTools licence key — Order #{order_id}'
-
-
-def _licence_email_body(key, order_id, valid_until):
-    return (
-        f'Hi,\n\n'
-        f'Thank you for purchasing CheapCADTools Timing Pulleys for FreeCAD!\n\n'
-        f'Your licence key is:\n\n'
-        f'    {key}\n\n'
-        f'Valid until: {valid_until}\n\n'
-        f'--- How to activate ---\n\n'
-        f'1. Open FreeCAD\n\n'
-        f'2. Go to Part Design menu → Timing Pulley (or use the toolbar)\n\n'
-        f'3. In the CCT panel, click "Paid Local App"\n\n'
-        f'4. Paste your licence key and click Activate\n\n'
-        f'5. The app will download and install automatically\n\n'
-        f'The key can be used on up to 2 computers. If you need to move\n'
-        f'to a new machine, contact support@cheapcadtools.com to reset.\n\n'
-        f'Order: #{order_id}\n\n'
-        f'If you have any questions, reply to this email or visit\n'
-        f'https://cheapcadtools.com/contact/\n\n'
-        f'— CheapCADTools'
-    )
-
-
-def _purchase_welcome_email_body(txn_id):
-    return (
-        f'Hi,\n\n'
-        f'Thank you for subscribing to CheapCADTools on the Autodesk App Store!\n\n'
-        f'Your subscription is now active. Restart Fusion 360 and the CheapCADTools '
-        f'panel will install automatically.\n\n'
-        f'Transaction ID: {txn_id}\n\n'
-        f'If you have any questions, reply to this email or visit '
-        f'https://cheapcadtools.com/contact/\n\n'
-        f'— CheapCADTools'
-    )
-
-
-register_licensing_routes(
-    app, admin_secret=_PROVISION_SECRET, log_dir=_LOG_DIR,
-    app_download_url=_APP_DOWNLOAD_URL, app_version=_APP_VERSION,
-    app_changelog=_APP_CHANGELOG, runtime_url=_RUNTIME_URL,
-    runtime_version=_RUNTIME_VERSION, licence_b64=_LICENCE_B64,
-    licence_expiry=_LICENCE_EXPIRY, email_sender=_smtp_send,
-    licence_email_subject=_licence_email_subject,
-    licence_email_body=_licence_email_body,
-    purchase_welcome_email_subject='Welcome to CheapCADTools — your subscription is active',
-    purchase_welcome_email_body=_purchase_welcome_email_body,
-    wc_webhook_secret=_WC_WEBHOOK_SECRET, lmfwc_site_url=_LMFWC_SITE_URL,
-    lmfwc_consumer_key=_LMFWC_CONSUMER_KEY, lmfwc_consumer_secret=_LMFWC_CONSUMER_SECRET,
-    autodesk_app_id=_AUTODESK_APP_ID,
-)
-# /api/desktop/{licence-import,licence-import-wc,activate,verify},
-# /api/admin/licences[/<key>/resend-email|reset], /api/provision,
-# /api/autodesk-ipn, /api/woo-webhook, /api/subscribers/{add,remove} — see
-# cct_common/licensing.py. Deliberately drops the old dev backdoor
-# (backdoor_key == 'xoot') that used to bypass entitlement checks.
 
 
 # ── Accounts and tokens (ADR-008) ─────────────────────────────────────────────

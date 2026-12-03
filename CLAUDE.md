@@ -26,7 +26,7 @@ Always follow `web_provisioning.md` Steps 1–3 before pushing.
 Never `git push` unless the user explicitly says "deploy".
 
 ## Key Files
-- `app.py` — Flask routes; provision API routes (`/api/provision`, `/api/subscribers/*`) are at the bottom
+- `app.py` — Flask routes (the old add-ins' provision and licence routes were retired 2026-12-01)
 - `exporters/step_exporter.py` — STL generation (trimesh pipeline); cadquery STEP functions remain but are not called at runtime
 - `exporters/step_worker_ss.py` — STEP generation via small_step Rust binary (active path)
 - `templates/index.html` — all UI and JS; the 3D view is cct_common's `createViewer`
@@ -79,6 +79,7 @@ PyArmor Pro licence: `C:\Users\cmyer\Documents\PayArmor\pyarmor-regfile-11621.zi
 - Set `TEST_MODE = False` before shipping
 
 ## Subscription / Licence Model
+(Retired 2026-12-01, the owner's "licensing a": the app no longer registers /api/provision, /api/desktop/*, /api/admin/licences, /api/autodesk-ipn, /api/woo-webhook or /api/subscribers/*; the add-ins are being rebuilt by CCT_Addins with their own endpoints.) What follows is the old model, kept for history.
 - Subscriptions sold via Autodesk App Store (0% commission currently)
 - Provision server runs on Render ($7/month starter, always-on)
 - Annual `licence.lic` generated locally with `prepare_release.py` → base64 stored as Render env var `PULLEY_LICENCE_B64`

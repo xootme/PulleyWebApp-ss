@@ -319,7 +319,8 @@ Go to Render dashboard → `pulleywebapp` service → **Environment** and set:
 > `PULLEY_APP_VERSION` on Render. If the env var is not bumped, the addin will never
 > show the update banner — even if the web app has received fixes via git push.
 
-#### 7e — Verify provision endpoint
+#### 7e — Verify provision endpoint (retired)
+(Retired 2026-12-01, the owner's "licensing a": the app no longer registers /api/provision, /api/desktop/*, /api/admin/licences, /api/autodesk-ipn, /api/woo-webhook or /api/subscribers/*; the add-ins are being rebuilt by CCT_Addins with their own endpoints.) Skip this step.
 ```bash
 curl -X POST https://www.cheapcadtools.com/api/provision \
   -H "Content-Type: application/json" \
@@ -361,6 +362,7 @@ See `tools_hub_architecture.html` for the full automated deployment plan (GitHub
 ---
 
 ## Subscriber Management
+(Retired 2026-12-01, the owner's "licensing a": the app no longer registers /api/provision, /api/desktop/*, /api/admin/licences, /api/autodesk-ipn, /api/woo-webhook or /api/subscribers/*; the add-ins are being rebuilt by CCT_Addins with their own endpoints.)
 
 Add a subscriber after an App Store purchase:
 ```bash
