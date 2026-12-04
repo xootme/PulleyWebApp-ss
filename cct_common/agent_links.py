@@ -107,7 +107,8 @@ class ShortLinks:
                 if stored is None:
                     body = json.dumps({"error": EXPIRED, "code": "LINK_EXPIRED"}).encode()
                     start_response("404 NOT FOUND", [("Content-Type", "application/json"),
-                                                     ("Content-Length", str(len(body)))])
+                                                     ("Content-Length", str(len(body))),
+                                                     ("X-Content-Type-Options", "nosniff")])
                     return [body]
                 rest = urlencode([(k, v) for k, v in pairs if k != PARAM])
                 environ["QUERY_STRING"] = stored + ("&" + rest if rest else "")

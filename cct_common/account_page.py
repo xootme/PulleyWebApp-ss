@@ -44,9 +44,9 @@ KEPT_NOTICE = ("Only each design's settings and its picture are kept here, not i
                "version of a tool can make slightly different files, so keep your own copy of any file you "
                "need exactly as it was.")
 # Each section's mark in its heading (0.48.0).
-ICONS = {"tokens": "◆", "designs": "▦", "projects": "▤", "sharing": "↗", "history": "≡", "reports": "⚑",
+ICONS = {"tokens": "◆", "team": "◎", "designs": "▦", "projects": "▤", "sharing": "↗", "history": "≡", "reports": "⚑",
          "newsletter-head": "✉", "printing": "⚙", "sign-ins": "⚿", "data": "⇩", "delete-head": "✕"}
-JUMP = (("tokens", "Tokens"), ("designs", "My designs"), ("projects", "Projects"), ("sharing", "Sharing"),
+JUMP = (("tokens", "Tokens"), ("team", "Team"), ("designs", "My designs"), ("projects", "Projects"), ("sharing", "Sharing"),
         ("history", "History"), ("reports", "Reports"), ("newsletter-head", "Newsletter"),
         ("printing", "App defaults"), ("sign-ins", "Sign-ins"), ("data", "Your data"))
 DESIGNS_SHOWN = 4
@@ -583,6 +583,20 @@ def register_account_page(app, accounts, *, buy_url, email_sender=None) -> None:
             return {}
         return store.numbers_for(acct)
 
+    def team_section(acct: str) -> str:
+        """0.77.0, while teams is on: the member's team and its pool, else the way to start or join one."""
+        if not on("teams"):
+            return ""
+        from .team_pages import team_summary
+        t = team_summary(tokens, acct, accounts._clock)
+        head = "<h2 id='team'>Team</h2>"
+        if t is None:
+            return head + ("<p class='sub'>One shared pool of tokens for an FRC team or a company. "
+                           "<a href='/account/team'>Start a team account or join your team</a>.</p>")
+        left = f" · {t['limit_left']} left for you today" if "limit_left" in t else ""
+        return head + (f"<p>{html.escape(t['name'])} · <strong>Team pool: {t['pool']:,} tokens</strong>{left}. "
+                       "Your downloads are paid from it.</p><p><a href='/account/team'>Team page</a></p>")
+
     def projects_section(acct: str) -> str:
         if not (on("projects") and on("saved_designs")):
             return ""
@@ -769,7 +783,7 @@ def register_account_page(app, accounts, *, buy_url, email_sender=None) -> None:
             return redirect("/account/sign-in?next=/account/", code=302)
         email = tokens.account_email(acct) or ""
         tok, dialogs = tokens_section(acct)
-        sections = [tok, designs_section(acct), projects_section(acct), sharing_section(acct),
+        sections = [tok, team_section(acct), designs_section(acct), projects_section(acct), sharing_section(acct),
                     history_section(acct), reports_section(acct), newsletter_section(acct), printer_section(acct),
                     sign_ins_section(acct), data_section(acct), delete_section(acct)]
         sections = [s for s in sections if s]

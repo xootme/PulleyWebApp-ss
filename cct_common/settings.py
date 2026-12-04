@@ -99,10 +99,20 @@ DEFAULTS = {
     # 0.61.0: named shares, Share in every tool's header (the owner's design of 2026-11-07), off
     # (needs saved_designs and my_account_button).
     "named_shares": False,
+    # 0.72.0: "Ask the author" on a shared design (D-37 b), off (needs share_links).
+    "author_questions": False,
     # 0.62.0 (the owner's "Measure first", 2026-11-11): where sign-ups, downloads and purchases come
     # from, and the GA4 tag in the apps; off until the privacy text says so (CCT_WebSite's gate).
     "source_capture": False,
     "analytics_tag": False,
+    # 0.76.0 (the owner's "team build", 2026-12-02): team accounts, a shared token pool for an FRC team or a
+    # company (cct_common.teams), off until launch; the starter pool a verified FRC team gets (the owner: 50).
+    "teams": False,
+    "team_starter_pool": 50,
+    # 0.81.0 (the owner's "bonus 25 until jan 23"): +25% on an FRC team pool's purchases to that day's end.
+    "team_pool_bonus": {"percent": 25, "until": "2027-01-23"},
+    # 0.79.0 (D-45, the owner's "d45 recs", 2026-12-02): Import only for accounts that have paid, off.
+    "import_requires_purchase": False,
 }
 SINCE_KEYS = ("rewards",)
 REDOWNLOAD_WINDOWS = ("24h", "forever")
@@ -178,15 +188,34 @@ DESCRIPTIONS = {
                     "signs in first and comes back to the design. A public link only when the person makes one "
                     "(\"Get a public link\", with share links on). Needs saved designs and the My account "
                     "button. Off: no Share button, today's header.",
-    "source_capture": "Where sign-ups, downloads and purchases come from: a ?ref= on an app page is kept 30 days "
-                      "in the first-party cookie cct_src and stored on an account it signs up (with the sign-up's "
+    "source_capture": "Where sign-ups, downloads and purchases come from: a ?ref= on an app page, and the "
+                      "outside site the website's cct_land cookie names, are kept 30 days in the first-party "
+                      "cookie cct_src and stored on an account it signs up (with the sign-up's "
                       "surface: page, mcp, device, and the AI app); every spend, download and refund records its "
                       "surface and AI app, every order its surface and ref. Shown in the Accounts tab. Off: no "
                       "cookie, nothing recorded. Turn on only once the privacy text says so.",
+    "author_questions": "Ask the author: a shared design's page can offer a button that lets a signed-in "
+                        "person email a question (up to 1,000 characters, 5 messages a day) to whoever shared it, "
+                        "through us: neither sees the other's address, replies go the same way, the text isn't "
+                        "kept, a conversation's record ends 30 days after its last message. Each shared design "
+                        "can turn it off. Needs share links. Off: no button, no pages.",
     "analytics_tag": "The Google Analytics tag (GT-5DFRBV7T) on every tool's page and the account pages, on "
                      "cheapcadtools.com only, never the admin pages: page views without their query strings "
                      "(only ?ref= kept), and the events sign_up, login, purchase and download. Off: no tag. "
                      "Turn on only once the privacy text says so.",
+    "teams": "Team accounts: an FRC team or a company applies, you approve it, and its members' downloads are paid "
+             "from the team's shared token pool (only the pool; their own tokens wait until they leave). Team admins "
+             "invite members by a link or a code, set each member's daily limit and buy for the pool. Off: nobody "
+             "pays from a pool and the team pages aren't there. Turn on only once the Terms and privacy text say so.",
+    "team_starter_pool": "Free tokens an FRC team's pool gets when you approve it, once per team number ever "
+                         "(0 to 1000; 0: none). Companies get none.",
+    "team_pool_bonus": "Bonus tokens on an FRC team's pool purchases: the percent, until the end of the date "
+                       "(Hawaii time). Companies get none. Percent 0: none.",
+    "import_requires_purchase": "Import only for paying accounts: a tool's Import reads a file's settings only "
+                                "for an account that has bought tokens (a purchase not refunded in full, or its "
+                                "team's pool's), for the account's own saved designs, and for the site's sample "
+                                "designs. Others are asked to sign in or buy. Off: every import works as before and "
+                                "is only counted. The admin's Import tab shows the counts.",
 }
 
 _SCHEMA = """
@@ -241,6 +270,20 @@ def validate(key: str, value):
     """The value to store for key, normalised; SettingsError if it can't be."""
     if key == "signup_grant":
         return _int(value, 0, 1000, "The signup grant")
+    if key == "team_starter_pool":
+        return _int(value, 0, 1000, "The team starter pool")
+    if key == "team_pool_bonus":
+        if not isinstance(value, dict):
+            raise SettingsError("The team bonus needs a percent and an until date")
+        pct = _int(value.get("percent"), 0, 100, "The team bonus percent")
+        until = str(value.get("until") or "").strip() or None
+        if until is not None:
+            import datetime as _dt
+            try:
+                _dt.date.fromisoformat(until)
+            except ValueError:
+                raise SettingsError("The until date is YYYY-MM-DD") from None
+        return {"percent": pct, "until": until}
     if key == "device_daily_budget":
         return _int(value, 1, 100000, "The daily limit", allow_none=True)
     if key == "signups_per_ip_per_day":
@@ -276,7 +319,8 @@ def validate(key: str, value):
             raise SettingsError("At least one pack must be on sale")
         return out
     if key in ("saved_designs", "inline_checkout", "price_in_money", "newsletter_opt_in", "rewards", "account_page", "receipts", "printer_settings", "share_links", "bookmarks", "my_reports", "data_download", "projects", "my_account_button", "referrals", "pure_stl", "named_shares",
-               "source_capture", "analytics_tag"):
+               "source_capture", "analytics_tag", "author_questions", "teams",
+               "import_requires_purchase"):
         if not isinstance(value, bool):
             raise SettingsError(f"{key.replace('_', ' ').capitalize()} is on or off")
         return value

@@ -14,11 +14,19 @@ source_capture
     placement: site-header, product-cta, ...) is kept in the first-party
     cookie COOKIE ("cct_src") for COOKIE_DAYS (30) days: the first one,
     not replaced by a later ?ref= while it lasts. Its value is a query
-    string, `ref=<placement>`, so another key (the website's outside
-    source, if the owner takes that up) needs no new cookie. HttpOnly,
-    SameSite=Lax, Secure on https.
+    string, `ref=<placement>&src=<outside site>`. HttpOnly, SameSite=Lax,
+    Secure on https.
+  - The outside site (0.75.0; the owner's "2 approve", 2026-11-15; the
+    names agreed with CCT_WebSite): the website's site.js keeps where a
+    visitor came from in its own cookie LAND_COOKIE ("cct_land",
+    `src=<utm_source or the referring site's host without www.>`, first
+    touch, 30 days; not HttpOnly). An app page that sets cct_src copies it
+    there as `src=`, and sets cct_src for it alone when the page has no
+    ?ref=, so the server's own cookie keeps it from then on. A new account
+    records it as signup_src. The apps never write cct_land.
   - A new account records signup_ref (the cookie's ref when the sign-in
-    was asked for), signup_surface and signup_client: "page", or, for a
+    was asked for), signup_src (its outside site, 0.75.0), signup_surface
+    and signup_client: "page", or, for a
     sign-in made to approve a device sign-in (/account/device), that
     sign-in's: "mcp" with the AI app for the hosted MCP's connectors
     (claude, chatgpt, ...) and the local MCP ("mcp-other"), "device" for
@@ -38,8 +46,9 @@ analytics_tag
   - It loads on (www.)cheapcadtools.com only, as the website's base.html
     does, so a dev host or any other is never tagged, and never under
     /admin. page_location and page_referrer go without their query strings
-    and fragments, but for ref: app addresses carry sign-in tokens, OAuth
-    codes, share ids and whole designs.
+    and fragments, but for ref and utm_* (0.75.0, as the website's tag:
+    GA's campaign reports read them): app addresses carry sign-in tokens,
+    OAuth codes, share ids and whole designs.
   - Events (CCTAnalytics.event, from the shared JS): sign_up and login
     (method), purchase (transaction_id = the order id, value, currency),
     download (file_type, link_location); every one carries app, surface and
@@ -58,6 +67,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 COOKIE = "cct_src"
 COOKIE_DAYS = 30
+LAND_COOKIE = "cct_land"                      # the website's (site.js): src=<outside site>, 0.75.0
 EVENT_COOKIE = "cct_ev"
 EVENT_COOKIE_S = 300
 TAG_ID = "GT-5DFRBV7T"
@@ -82,7 +92,38 @@ def capture_on(path: str) -> bool:
 
 def tag_on(path: str) -> bool:
     from .settings import setting
-    return setting(path, "analytics_tag") is True
+    return setting(path, "analytics_tag") is True and not team_member(path)
+
+
+def capture_on_for_request(path: str) -> bool:
+    return capture_on(path) and not team_member(path)
+
+
+def team_member(path: str) -> bool:
+    """0.80.0 (team accounts Q12, Q22): the signed-in account is in a team
+    (any team, applied or approved) while teams is on: no Google tag, no GA
+    events and no source capture for it. Never raises."""
+    try:
+        from .settings import setting
+        if setting(path, "teams") is not True:
+            return False
+        from flask import has_request_context
+        if not has_request_context():
+            return False
+        from .account_routes import current_account_id
+        acct = current_account_id()
+        if not acct:
+            return False
+        from .teams import TeamStore
+        st = _TEAMS.get(path)
+        if st is None:
+            st = _TEAMS[path] = TeamStore(path)
+        return st.membership(acct) is not None
+    except Exception:
+        return False
+
+
+_TEAMS: dict = {}
 
 
 # ── surface and client ──────────────────────────────────────────────────────
@@ -132,13 +173,22 @@ def session_source(session: Optional[dict]) -> tuple:
 
 # ── the request's ref ───────────────────────────────────────────────────────
 
-def cookie_ref(cookie_value: Optional[str]) -> Optional[str]:
+def _cookie_key(cookie_value: Optional[str], key: str) -> Optional[str]:
     if not cookie_value:
         return None
     try:
-        return clean_ref((parse_qs(unquote(cookie_value)).get("ref") or [None])[0])
+        return clean_ref((parse_qs(unquote(cookie_value)).get(key) or [None])[0])
     except Exception:
         return None
+
+
+def cookie_ref(cookie_value: Optional[str]) -> Optional[str]:
+    return _cookie_key(cookie_value, "ref")
+
+
+def cookie_src(cookie_value: Optional[str]) -> Optional[str]:
+    """The outside site in cct_src's or cct_land's value (the same strict reading as a ref)."""
+    return _cookie_key(cookie_value, "src")
 
 
 def request_ref() -> Optional[str]:
@@ -148,10 +198,16 @@ def request_ref() -> Optional[str]:
     return cookie_ref(request.cookies.get(COOKIE)) or clean_ref(request.args.get("ref"))
 
 
+def request_src() -> Optional[str]:
+    """The current request's outside site: cct_src's, else the website's cct_land's."""
+    from flask import request
+    return cookie_src(request.cookies.get(COOKIE)) or cookie_src(request.cookies.get(LAND_COOKIE))
+
+
 def request_source(path: str) -> dict:
     """{ref, surface, client} of the current request while source_capture
     is on, else all None (nothing is recorded)."""
-    if not capture_on(path):
+    if not capture_on_for_request(path):
         return {"ref": None, "surface": None, "client": None}
     from .account_routes import current_session
     surface, client = session_source(current_session())
@@ -173,7 +229,7 @@ def signup_source(path: str, next_path: Optional[str], device_lookup=None) -> Op
         code = (parse_qs(parts.query).get("code") or [""])[0]
         found = device_lookup(code) if (device_lookup and code) else None
         surface, client = found or ("device", "other")
-    return {"ref": request_ref(), "surface": surface, "client": client}
+    return {"ref": request_ref(), "src": request_src(), "surface": surface, "client": client}
 
 
 # ── the cookie and the events ───────────────────────────────────────────────
@@ -184,15 +240,18 @@ def _secure() -> bool:
 
 
 def keep_ref(path: str, response):
-    """after_request: a page answering a ?ref= sets the cookie, once."""
+    """after_request: a page answering a ?ref=, or carrying the website's
+    cct_land (0.75.0), sets the cookie, once: its ref and outside site."""
     from flask import request
     try:
         if (request.method != "GET" or response.status_code != 200 or response.mimetype != "text/html"
                 or request.path.startswith("/admin") or request.cookies.get(COOKIE)):
             return response
         ref = clean_ref(request.args.get("ref"))
-        if ref and capture_on(path):
-            response.set_cookie(COOKIE, urlencode({"ref": ref}), max_age=COOKIE_DAYS * 24 * 3600, path="/",
+        src = cookie_src(request.cookies.get(LAND_COOKIE))
+        if (ref or src) and capture_on_for_request(path):      # 0.80.0: never for a team member
+            value = urlencode([(k, v) for k, v in (("ref", ref), ("src", src)) if v])
+            response.set_cookie(COOKIE, value, max_age=COOKIE_DAYS * 24 * 3600, path="/",
                                 secure=_secure(), httponly=True, samesite="Lax")
     except Exception:
         pass                                     # never break a page over it
@@ -226,9 +285,11 @@ _TAG_JS = r"""window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.pu
 (function(c){
 var on=/^(www\.)?cheapcadtools\.com$/.test(location.hostname)&&!/^\/admin(\/|$)/.test(location.pathname);
 var ref=c.ref||null;
-function clean(u){try{var x=new URL(u,location.href),r=x.searchParams.get('ref');
+function clean(u){try{var x=new URL(u,location.href),r=x.searchParams.get('ref'),k=[];
 if(r&&!ref&&x.origin===location.origin)ref=r;
-return x.origin+x.pathname+(r?'?ref='+encodeURIComponent(r):'');}catch(e){return '';}}
+x.searchParams.forEach(function(v,n){if(n==='ref'||/^utm_[a-z]+$/.test(n))
+k.push(encodeURIComponent(n)+'='+encodeURIComponent(v));});
+return x.origin+x.pathname+(k.length?'?'+k.join('&'):'');}catch(e){return '';}}
 var loc=clean(location.href),from=document.referrer?clean(document.referrer):'';
 var base={app:c.app,surface:'page'};if(ref)base.ref=ref;
 function event(n,p){if(!on)return;var q={},k;for(k in base)q[k]=base[k];for(k in p||{})q[k]=p[k];

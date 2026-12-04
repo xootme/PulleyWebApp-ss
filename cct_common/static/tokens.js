@@ -170,10 +170,12 @@
     } else if (r.status === 401) {
       T.enabled = true; T.unavailable = false; T.signedIn = false; T.email = ''; T.balance = 0;
       T.savedDesigns = false; T.newsletter = null; T.accountPage = false; T.printer = null; T.rewards = null;
+      T.team = null;
     } else if (r.ok) {
       const d = await r.json();
       T.enabled = true; T.unavailable = false; T.signedIn = true;
       T.email = d.email; T.balance = d.balance;
+      T.team = d.team || null;                     // 0.84.0: the team pool that pays, while teams is on
       // For the balance dialog: free vs bought, and when each goes (both
       // count from the last sign-in — cct_common.accounts inactivity rules).
       T.free = d.free || 0; T.purchased = d.purchased || 0;
@@ -279,11 +281,16 @@
       }
       // The balance is a button: it opens the token dialog (balance, when
       // the tokens expire, buy more).
-      const bal = el('button', 'cct-account-balance', `${T.balance} token${T.balance === 1 ? '' : 's'}`);
+      // 0.84.0: a team member's downloads are paid from the team's pool, so the
+      // button shows the pool and opens the team page.
+      const bal = T.team
+        ? el('button', 'cct-account-balance', `Team pool: ${T.team.pool} token${T.team.pool === 1 ? '' : 's'}`)
+        : el('button', 'cct-account-balance', `${T.balance} token${T.balance === 1 ? '' : 's'}`);
       bal.type = 'button';
       bal.id = 'cct-balance';
-      bal.title = 'Your tokens — balance, expiry dates, buy more';
-      bal.addEventListener('click', () => tokenDialog());
+      bal.title = T.team ? `${T.team.name}: the team's pool pays for your downloads`
+                         : 'Your tokens — balance, expiry dates, buy more';
+      bal.addEventListener('click', () => (T.team ? window.open('/account/team', '_blank', 'noopener') : tokenDialog()));
       box.append(bal);
       if (menu) return;                                // Sign out is in the menu
       const out = el('button', 'cct-btn cct-btn-link' + (page ? ' cct-hide-narrow' : ''), 'Sign out');
@@ -1062,6 +1069,12 @@
     const q = await r.json();
     T.balance = q.balance; T.buyUrl = q.buy_url || ''; render();
 
+    // 0.84.0: a team member's download the team would refuse (its pool empty,
+    // or their daily limit): say so, never offer to buy (only admins buy for it).
+    if (q.team && q.team.refusal) {
+      await message(q.team.refusal.code === 'TEAM_LIMIT_REACHED' ? 'Daily team limit' : 'Team pool', q.team.refusal.error);
+      return null;
+    }
     if (q.cost > q.balance) {
       if (await buyDialog(q.cost, q.balance, q.buy_url) !== 'paid') return null;
       return prepare({ path, params, label, extras, bought: true });
@@ -1073,7 +1086,7 @@
     const what = label || LABEL[q.tier] || 'this file';
     body.append(el('p', 'cct-dialog-text',
       `Downloading ${what} for this design costs ${tokensText(q.cost)}. ` +
-      `Balance: ${q.balance} → ${q.balance - q.cost}.`));
+      `${q.team ? 'Team pool' : 'Balance'}: ${q.balance} → ${q.balance - q.cost}.`));
     if (q.held_tier) {
       body.append(el('p', 'cct-dialog-note',
         `You already paid for ${HELD[q.held_tier]} of this design, so this is only the difference.`));
@@ -1118,7 +1131,12 @@
         clearInterval(poll);
         const status = parseInt(cur.split('-')[1] || '200', 10);
         if (status === 401) { await refresh(); signIn(); return; }
-        if (status === 402) { await refresh(); buyDialog(null, T.balance, T.buyUrl); return; }
+        if (status === 402) {
+          await refresh();
+          if (T.team) message('Team pool', T.team.pool_empty || '');      // 0.84.0: never the buy dialog
+          else buyDialog(null, T.balance, T.buyUrl);
+          return;
+        }
         if (status < 400) runExtras(extras);
         refresh();
       } else if (Date.now() - started > 120000) {
@@ -1130,6 +1148,13 @@
   // For fetch()-started jobs: shows sign-in / buy for a refused start.
   // Returns true if it handled the response.
   async function handleRefusal(r) {
+    const d0 = (r.status === 402 || r.status === 429) ? await r.clone().json().catch(() => ({})) : {};
+    // 0.84.0: the team's refusals say their own words.
+    if (d0.code === 'TEAM_POOL_EMPTY' || d0.code === 'TEAM_LIMIT_REACHED') {
+      await refresh();
+      message(d0.code === 'TEAM_LIMIT_REACHED' ? 'Daily team limit' : 'Team pool', d0.error || '');
+      return true;
+    }
     if (r.status !== 401 && r.status !== 402 && r.status !== 503) return false;
     const d = await r.clone().json().catch(() => ({}));
     await refresh();

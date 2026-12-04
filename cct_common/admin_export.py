@@ -169,7 +169,8 @@ def build(database: str, day: date, *, now: Optional[float] = None) -> dict:
                 _add(apps, (app, "token_spend", "refunded"), int(r["amount"]))
         signups = db.execute(
             "SELECT signup_surface AS surface, COUNT(*) AS n FROM accounts "
-            "WHERE created_at >= ? AND created_at < ? GROUP BY signup_surface", (since, until)).fetchall()
+            "WHERE created_at >= ? AND created_at < ? AND email NOT LIKE 'pool:%' "    # a team pool isn't a sign-up
+            "GROUP BY signup_surface", (since, until)).fetchall()
     for spend in (a.get("token_spend") for a in apps.values()):
         if spend is not None:
             spend.setdefault("spent", 0)

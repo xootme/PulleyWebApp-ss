@@ -24,11 +24,18 @@ both, the CPU of finished child processes (cadquery runs in one), split
 among the process's open requests. CPU that no request used (a job's
 thread, the job queue) is counted each minute as background.
 
-Counting is in memory. Each process flushes once a minute (and on exit) as
-hourly rows (bucket, service, category, tool, action, client) -> count,
-billed_s, cpu_s, wall_s, adding to what is there: no per-request writes. A
-request still open at a flush has its share so far flushed then, so a
-request killed by its timeout is still counted up to the last minute.
+Counting is in memory, as hourly rows (bucket, service, category, tool,
+action, client) -> count, billed_s, cpu_s, wall_s; a write adds them to what
+is there: no per-request writes. Once a minute each process counts its open
+requests' shares so far and its background CPU, then writes what it holds,
+but only while the database is awake anyway (0.86.0, the owner's "neon
+recs"): this process used it in the last RIDE_S for something else. Neon
+sleeps after 5 quiet minutes and any query wakes it, so the meter never
+keeps it up alone. Held counts are written when they are HOLD_S old, and at
+exit, whatever the database is doing; the admin report may trail by up to
+HOLD_S. A worker killed without an exit (out of memory, gunicorn's timeout)
+loses what it held. The write takes no global lock: each row's upsert adds
+to it atomically, in one statement in key order.
 
 compact() (from the daily housekeeping) rolls hours older than 7 days into
 days, days older than 90 into weeks, weeks older than 2 years into months.
@@ -51,10 +58,13 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from . import forksafe
+from . import forksafe, sqlite_db
 from .sqlite_db import SqliteDB
 
 FLUSH_S = 60
+RIDE_S = 240                    # 0.86.0: write only if the database served this process this recently
+HOLD_S = 6 * 3600               # ...but never hold counts longer than this
+_CHUNK = 80                     # rows per statement (11 values each; SQLite's oldest limit is 999)
 CACHE_S = 600                   # how long a session's / account's category is remembered
 
 # ── categories (the owner's list, 2026-10-29) ────────────────────────────
@@ -350,9 +360,15 @@ CREATE TABLE IF NOT EXISTS server_use (
 """
 _KEY = ("period", "bucket", "service", "category", "tool", "action", "client")
 _SUMS = ("count", "billed_s", "cpu_s", "wall_s")
-_UPSERT = (f"INSERT INTO server_use ({', '.join(_KEY + _SUMS)}) VALUES ({', '.join('?' * 11)}) "
-           f"ON CONFLICT ({', '.join(_KEY)}) DO UPDATE SET "
-           + ", ".join(f"{c} = server_use.{c} + excluded.{c}" for c in _SUMS))
+_ROW = f"({', '.join('?' * 11)})"
+_CONFLICT = (f" ON CONFLICT ({', '.join(_KEY)}) DO UPDATE SET "
+             + ", ".join(f"{c} = server_use.{c} + excluded.{c}" for c in _SUMS))
+_UPSERT = f"INSERT INTO server_use ({', '.join(_KEY + _SUMS)}) VALUES {_ROW}{_CONFLICT}"
+
+
+def _upsert(n: int) -> str:
+    """One statement for n rows (keys distinct: a statement can't update a row twice)."""
+    return f"INSERT INTO server_use ({', '.join(_KEY + _SUMS)}) VALUES {', '.join([_ROW] * n)}{_CONFLICT}"
 # (period, keep it for, the period it rolls into)
 RETENTION = (("hour", 7 * 86400, "day"), ("day", 90 * 86400, "week"), ("week", 730 * 86400, "month"))
 
@@ -381,9 +397,13 @@ class ServerUseStore(SqliteDB):
         """rows: (bucket, service, category, tool, action, client, count, billed_s, cpu_s, wall_s), hourly."""
         if not rows:
             return
-        with self._write() as db:
-            for r in rows:
-                db.execute(_UPSERT, ("hour", *r))
+        # Key order, so two processes adding to the same rows lock them in the
+        # same order and can't deadlock; no global lock (0.86.0).
+        rows = sorted((("hour", *r) for r in rows), key=lambda r: r[:7])
+        chunks = [rows[i:i + _CHUNK] for i in range(0, len(rows), _CHUNK)]
+        with self._unlocked_write(transaction=len(chunks) > 1) as db:
+            for c in chunks:
+                db.execute(_upsert(len(c)), [v for r in c for v in r])
 
     def compact(self) -> dict:
         """Roll each period's old rows into the next; returns rows rolled per period."""
@@ -428,18 +448,19 @@ class Tracker:
         self._children_mark = _children_cpu()
         self._attributed_cpu = 0.0
         self._ids = 0
+        self._held_at = None              # time.monotonic() when the counts held now began
 
     def _fresh(self):
         """In a forked child: nothing of the parent's is ours."""
         if self._pid != os.getpid():
             self._pid = os.getpid()
             self._lock = threading.Lock()
-            self._counts, self._open, self._thread = {}, {}, None
+            self._counts, self._open, self._thread, self._held_at = {}, {}, None, None
             self._cpu_mark, self._children_mark, self._attributed_cpu = time.process_time(), _children_cpu(), 0.0
         if self._thread is None and self.store is not None:
             self._thread = threading.Thread(target=self._loop, name="cct-server-use", daemon=True)
             self._thread.start()
-            atexit.register(self._quiet_flush)
+            atexit.register(self._quiet_flush, True)
 
     def _add(self, tags: tuple, count: int, billed: float, cpu: float, wall: float, when: float) -> None:
         key = (period_start("hour", when), self.service, *tags)
@@ -490,10 +511,21 @@ class Tracker:
                 self._attributed_cpu += own
             self._add(tags, 1, a - r.a_mark, r.cpu, _now() - r.wall_mark, self.wall())
 
-    def flush(self) -> None:
-        """Write the counts (and open requests' shares so far) as hourly rows."""
+    def _due(self, force: bool) -> bool:
+        """Whether to write what's held now: forced (exit), the database is
+        awake anyway, or the counts have waited HOLD_S."""
+        now = time.monotonic()
+        if self._held_at is None:
+            self._held_at = now
+        return (force or now - sqlite_db.last_used(self.store.path) < RIDE_S
+                or now - self._held_at >= HOLD_S)
+
+    def flush(self, force: bool = False) -> bool:
+        """Count the open requests' shares so far and the background CPU, then
+        write everything held as hourly rows if it's due (see _due). Returns
+        whether it wrote."""
         if self._pid != os.getpid() or self.store is None:
-            return
+            return False
         a = self.clock.peek()
         with self._lock:
             self._settle_children()
@@ -511,8 +543,10 @@ class Tracker:
             self._cpu_mark, self._attributed_cpu = cpu, 0.0
             if spare > 0.01:
                 self._add(("startup", self.tool, "background", ""), 0, 0.0, spare, 0.0, now)
+            if not self._counts or not self._due(force):
+                return False
             rows = [(*k, *v) for k, v in self._counts.items()]
-            self._counts = {}
+            held_at, self._counts, self._held_at = self._held_at, {}, None
         try:
             self.store.add(rows)
         except Exception:
@@ -521,11 +555,13 @@ class Tracker:
                     c = self._counts.setdefault(row[:6], [0, 0.0, 0.0, 0.0])
                     for i in range(4):
                         c[i] += row[6 + i]
+                self._held_at = held_at if self._held_at is None else min(held_at, self._held_at)
             raise
+        return True
 
-    def _quiet_flush(self):
+    def _quiet_flush(self, force: bool = False):
         try:
-            self.flush()
+            self.flush(force)
         except Exception:
             pass                                # kept in memory; the next flush tries again
 
@@ -827,11 +863,16 @@ def _record_startup(tracker: Tracker) -> None:
         return                                  # another worker of this instance did
     if tracker.store is None:
         return
-    try:
-        tracker.store.add([(period_start("hour", tracker.wall()), tracker.service, "startup", tracker.tool,
-                            "startup", "", 1, took, time.process_time() + _children_cpu(), took)])
-    except Exception:
-        pass
+    cpu = time.process_time() + _children_cpu()
+    if time.monotonic() - sqlite_db.last_used(tracker.store.path) < RIDE_S:     # awake anyway (0.86.0)
+        try:
+            tracker.store.add([(period_start("hour", tracker.wall()), tracker.service, "startup", tracker.tool,
+                                "startup", "", 1, took, cpu, took)])
+            return
+        except Exception:
+            pass
+    with tracker._lock:                             # else it waits with the rest
+        tracker._add(("startup", tracker.tool, "startup", ""), 1, took, cpu, took, tracker.wall())
 
 
 def _process_age() -> Optional[float]:
@@ -1035,4 +1076,4 @@ def job_use(database_url: str, service: str, action: str, *, tool: str = "", cat
         yield tracker
     finally:
         req.end((category, tracker.tool, action, ""))
-        tracker.flush()
+        tracker.flush(force=True)           # no exit handler or later flush: now, asleep or not (0.86.0)

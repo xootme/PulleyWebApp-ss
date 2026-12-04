@@ -35,6 +35,7 @@ import json
 import logging
 import secrets
 import time
+from typing import Optional
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 
 from .account_routes import MCP_CALLBACK_PATH
@@ -44,6 +45,10 @@ from .sqlite_db import SqliteDB
 SCOPE = "cct"
 CODE_TTL_S = 5 * 60          # an authorization code must be exchanged within this
 REQUEST_TTL_S = 15 * 60      # an authorization started must be approved within this
+# 0.85.0, the owner's "ok" (2026-12-02): the callback loaded again after a sign-in that worked.
+CONNECTED_TITLE = "You're connected"
+CONNECTED_TEXT = "CheapCADTools is connected to your AI app. You can close this page and go back to it."
+REFRESH_TTL_S = 365 * 24 * 3600   # a refresh token lives this long past its last use (0.73.0)
 SECRET_METHODS = ("client_secret_post", "client_secret_basic")   # both advertised in the metadata
 
 log = logging.getLogger(__name__)
@@ -69,6 +74,17 @@ CREATE TABLE IF NOT EXISTS mcp_auth_codes (
     device_code TEXT NOT NULL,
     expires_at  REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mcp_refresh_tokens (
+    token_hash  TEXT PRIMARY KEY,
+    client_id   TEXT NOT NULL,
+    account_id  TEXT NOT NULL,
+    session_id  INTEGER NOT NULL,
+    scopes      TEXT NOT NULL,
+    created_at  REAL NOT NULL,
+    expires_at  REAL NOT NULL,
+    revoked_at  REAL
+);
+CREATE INDEX IF NOT EXISTS mcp_refresh_session ON mcp_refresh_tokens (session_id);
 """
 
 
@@ -85,6 +101,9 @@ class OAuthStore(SqliteDB):
     def __init__(self, path: str, clock=time.time):
         super().__init__(path, _SCHEMA)
         self.clock = clock
+        # 0.85.0: a finished sign-in stays (until REQUEST_TTL_S) so a second load of its
+        # callback says "You're connected", not "expired".
+        self._ensure_columns("mcp_auth_requests", {"done_at": "REAL"})
 
     def save_client(self, client_id: str, info_json: str) -> None:
         with self._write() as db:
@@ -111,6 +130,10 @@ class OAuthStore(SqliteDB):
             row = db.execute("SELECT * FROM mcp_auth_requests WHERE request_id = ? AND created_at >= ?",
                              (request_id, self.clock() - REQUEST_TTL_S)).fetchone()
         return dict(row) if row else None
+
+    def finish_request(self, request_id: str) -> None:
+        with self._write() as db:
+            db.execute("UPDATE mcp_auth_requests SET done_at = ? WHERE request_id = ?", (self.clock(), request_id))
 
     def drop_request(self, request_id: str) -> None:
         with self._write() as db:
@@ -140,13 +163,94 @@ class OAuthStore(SqliteDB):
         return row["device_code"] if row else None
 
 
+class _Refresh:
+    """mcp_refresh_tokens (0.73.0): one per authorization, never rotated. A
+    refresh hands out a new device session for the same account (its label
+    and daily limit), revokes the old one and points the row at the new one,
+    the same refresh token extended by REFRESH_TTL_S. It works only while its
+    session hasn't been revoked: disconnecting the AI app on the account
+    page, signing out everywhere or closing the account ends it too."""
+
+    def __init__(self, store: "OAuthStore", accounts: AccountStore):
+        self.store, self.accounts = store, accounts
+
+    def issue(self, client_id: str, access_token: str, scopes: list) -> str:
+        info = self.accounts.session_info(access_token)
+        token, now = secrets.token_urlsafe(32), self.store.clock()
+        with self.store._write() as db:
+            db.execute("DELETE FROM mcp_refresh_tokens WHERE expires_at < ? OR revoked_at < ?",
+                       (now, now - REFRESH_TTL_S))
+            db.execute("INSERT INTO mcp_refresh_tokens (token_hash, client_id, account_id, session_id, scopes, "
+                       "created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (_hash(token), client_id, info["account_id"], int(info["id"]), " ".join(scopes), now,
+                        now + REFRESH_TTL_S))
+        return token
+
+    def row(self, token: str, client_id: str):
+        """The live row: this client's, not revoked or past its time, its session not revoked."""
+        now = self.store.clock()
+        with self.store._read() as db:
+            r = db.execute("SELECT * FROM mcp_refresh_tokens WHERE token_hash = ?", (_hash(token),)).fetchone()
+        if r is None or r["client_id"] != client_id or r["revoked_at"] is not None or r["expires_at"] < now:
+            return None
+        with self.accounts._read() as db:
+            s = db.execute("SELECT revoked_at FROM sessions WHERE id = ?", (r["session_id"],)).fetchone()
+        if s is None or s["revoked_at"] is not None:
+            return None
+        return r
+
+    def renew(self, token: str, client_id: str) -> Optional[str]:
+        """A new access token for the row's account, the old session revoked; None if the row is gone."""
+        r = self.row(token, client_id)
+        if r is None:
+            return None
+        with self.accounts._read() as db:
+            old = db.execute("SELECT label, daily_budget, surface, client FROM sessions WHERE id = ?",
+                             (r["session_id"],)).fetchone()
+        new = self.accounts.create_session(r["account_id"], kind="device", label=old["label"],
+                                           daily_budget=old["daily_budget"], surface=old["surface"],
+                                           client=old["client"])
+        new_id, now = self.accounts.session_id(new), self.store.clock()
+        with self.accounts._write() as db:
+            db.execute("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", (now, r["session_id"]))
+        with self.store._write() as db:
+            db.execute("UPDATE mcp_refresh_tokens SET session_id = ?, expires_at = ? WHERE token_hash = ?",
+                       (new_id, now + REFRESH_TTL_S, _hash(token)))
+        return new
+
+    def revoke(self, token: str) -> None:
+        """A refresh token revoked: it and its session go."""
+        with self.store._read() as db:
+            r = db.execute("SELECT session_id FROM mcp_refresh_tokens WHERE token_hash = ?", (_hash(token),)).fetchone()
+        now = self.store.clock()
+        with self.store._write() as db:
+            db.execute("UPDATE mcp_refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+                       (now, _hash(token)))
+        if r is not None:
+            with self.accounts._write() as db:
+                db.execute("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+                           (now, r["session_id"]))
+
+    def revoke_for_session(self, access_token: str) -> None:
+        sid = self.accounts.session_id(access_token)
+        if sid is None:
+            return
+        with self.store._write() as db:
+            db.execute("UPDATE mcp_refresh_tokens SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL",
+                       (self.store.clock(), sid))
+
+
 class CCTOAuthProvider:
     """The `mcp` SDK's OAuthAuthorizationServerProvider, on CCT accounts."""
 
-    def __init__(self, accounts: AccountStore, store: OAuthStore, site_url: str):
+    def __init__(self, accounts: AccountStore, store: OAuthStore, site_url: str,
+                 approval_url: Optional[str] = None):
         self.accounts = accounts
         self.store = store
         self.site = site_url.rstrip("/")
+        # Where the approval page is: the site, unless a test gateway names its
+        # -test app (0.89.0, CCT_APPROVAL_URL; the callback stays the gateway's own).
+        self.approval = (approval_url or site_url).rstrip("/")
 
     # ── clients (RFC 7591 dynamic registration) ──────────────────────────
     async def get_client(self, client_id: str):
@@ -169,7 +273,7 @@ class CCTOAuthProvider:
             "redirect_uri_provided_explicitly": params.redirect_uri_provided_explicitly,
             "resource": params.resource}, d["device_code"], d["user_code"])
         then = f"{MCP_CALLBACK_PATH}?request={rid}"
-        return f"{self.site}/account/device?code={d['user_code']}&then={quote(then, safe='')}"
+        return f"{self.approval}/account/device?code={d['user_code']}&then={quote(then, safe='')}"
 
     async def callback(self, request):
         """GET /mcp/oauth/callback?request=… — where the approval page sends
@@ -181,18 +285,20 @@ class CCTOAuthProvider:
         if not req:
             return HTMLResponse(_page("This sign-in has expired",
                                       "Start connecting CheapCADTools again from your AI app."), 400)
+        if req.get("done_at"):                     # 0.85.0: loaded again after it worked; no second code
+            return HTMLResponse(_page(CONNECTED_TITLE, CONNECTED_TEXT), 200)
         params = json.loads(req["params"])
         state = (self.accounts.device_request(req["user_code"]) or {}).get("state")
         if state == "approved":
             code = self.store.add_code(req["client_id"], params, req["device_code"])
-            self.store.drop_request(rid)
+            self.store.finish_request(rid)
             return RedirectResponse(with_query(params["redirect_uri"], code=code, state=params["state"]), 302)
         if state in ("denied", "expired", None):
             self.store.drop_request(rid)
             return RedirectResponse(with_query(params["redirect_uri"], error="access_denied",
                                                error_description="The request was not approved.",
                                                state=params["state"]), 302)
-        approve = f"{self.site}/account/device?code={req['user_code']}&then=" + \
+        approve = f"{self.approval}/account/device?code={req['user_code']}&then=" + \
             quote(f"{MCP_CALLBACK_PATH}?request={rid}", safe="")
         return HTMLResponse(_page("Approve the connection first",
                                   f"<a href='{approve}'>Open the approval page</a> to finish."), 200)
@@ -210,8 +316,12 @@ class CCTOAuthProvider:
             return JSONResponse({"error": "invalid_request", "error_description": "token is required"},
                                 400, headers={"Cache-Control": "no-store"})
         info = self.accounts.session_info(token)
+        refresh = _Refresh(self.store, self.accounts)
         if info and info["kind"] == "device":
+            refresh.revoke_for_session(token)            # 0.73.0: its refresh token goes too
             self.accounts.revoke_session(token)
+        else:
+            refresh.revoke(token)                        # a refresh token: it and its session (0.73.0)
         return Response(status_code=200, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
     async def load_authorization_code(self, client, authorization_code: str):
@@ -233,16 +343,28 @@ class CCTOAuthProvider:
         status, token = self.accounts.poll_device(device_code) if device_code else ("invalid", None)
         if status != "approved" or not token:
             raise TokenError(error="invalid_grant", error_description="This authorization code is no longer valid.")
+        refresh = (_Refresh(self.store, self.accounts).issue(client.client_id, token, authorization_code.scopes)
+                   if "refresh_token" in (client.grant_types or []) else None)   # only a client that asked
         return OAuthToken(access_token=token, expires_in=SESSION_TTL_S["device"],
-                          scope=" ".join(authorization_code.scopes))
+                          scope=" ".join(authorization_code.scopes), refresh_token=refresh)
 
-    # ── no refresh tokens: a device session lasts a year ─────────────────
+    # ── refresh tokens (0.73.0): never rotated, as Google's Connected Apps ask ──
     async def load_refresh_token(self, client, refresh_token: str):
-        return None
+        from mcp.server.auth.provider import RefreshToken
+        r = _Refresh(self.store, self.accounts).row(refresh_token, client.client_id)
+        if r is None:
+            return None
+        return RefreshToken(token=refresh_token, client_id=r["client_id"], scopes=r["scopes"].split(),
+                            expires_at=int(r["expires_at"]), subject=r["account_id"])
 
     async def exchange_refresh_token(self, client, refresh_token, scopes):
         from mcp.server.auth.provider import TokenError
-        raise TokenError(error="invalid_grant", error_description="Refresh tokens aren't issued; sign in again.")
+        from mcp.shared.auth import OAuthToken
+        token = _Refresh(self.store, self.accounts).renew(refresh_token.token, client.client_id)
+        if token is None:
+            raise TokenError(error="invalid_grant", error_description="This refresh token is no longer valid.")
+        return OAuthToken(access_token=token, expires_in=SESSION_TTL_S["device"], scope=" ".join(scopes),
+                          refresh_token=refresh_token.token)          # the same one: never rotated
 
     # ── the gateway checks every call's token here ───────────────────────
     async def load_access_token(self, token: str):
@@ -254,6 +376,12 @@ class CCTOAuthProvider:
                            subject=info["account_id"])
 
     async def revoke_token(self, token) -> None:
+        from mcp.server.auth.provider import RefreshToken
+        refresh = _Refresh(self.store, self.accounts)
+        if isinstance(token, RefreshToken):
+            refresh.revoke(token.token)                  # and the session it stands for
+            return
+        refresh.revoke_for_session(token.token)          # an access token: its refresh token goes too
         self.accounts.revoke_session(token.token)
 
 

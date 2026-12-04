@@ -76,12 +76,19 @@ from .data_export import SCHEMA as _EXPORTS_SCHEMA
 from .app_data import SCHEMA as _APP_DATA_SCHEMA, forget_account as _app_data_forget
 from .jobs import SCHEMA as _JOBS_SCHEMA
 from .projects import forget_account as _projects_forget
+from .author_questions import SCHEMA as _AUTHOR_SCHEMA, forget_account as _author_forget
+from .teams import POOL_LIKE, SCHEMA as _TEAMS_SCHEMA, forget_account as _teams_forget
+from .import_gate import SCHEMA as _IMPORT_SCHEMA, forget_account as _import_forget, purge as _import_purge
 from .referrals import forget_account as _referrals_forget
 from .saved_designs import SCHEMA as _SAVED_DESIGNS_SCHEMA
 from .sqlite_db import SqliteDB
 from .tokens import TokenStore
 
 LOGIN_LINK_TTL_S = 15 * 60
+# 0.80.0 (team accounts Q11, Q16): sign-in emails started from a team invite
+# are counted per invite (a school's one network), and the code's tries.
+LINKS_PER_INVITE_PER_HOUR = 60
+CODE_TRIES = 5
 LINKS_PER_EMAIL_PER_HOUR = 5
 LINKS_PER_IP_PER_HOUR = 20
 SESSION_TTL_S = {"web": 30 * 24 * 60 * 60, "device": 365 * 24 * 60 * 60}
@@ -232,7 +239,8 @@ class AccountStore(SqliteDB):
         # jobs (0.66.0) are here too, so any app's server can close it.
         super().__init__(tokens.path, _SCHEMA + _SAVED_DESIGNS_SCHEMA + _NEWSLETTER_SCHEMA + _RECEIPTS_SCHEMA
                          + _PRINTER_SCHEMA + _REPORTS_SCHEMA + _EXPORTS_SCHEMA + _APP_DATA_SCHEMA
-                         + _JOBS_SCHEMA + _SITE_SIGNUPS_SCHEMA)
+                         + _JOBS_SCHEMA + _SITE_SIGNUPS_SCHEMA + _AUTHOR_SCHEMA + _TEAMS_SCHEMA
+                         + _IMPORT_SCHEMA)
         _reports_columns(self)               # 0.44.0: deleting an account forgets it on its reports
         # Daily limits on add-in/agent tokens. Older databases lack these.
         self._ensure_columns("sessions", {"daily_budget": "INTEGER",
@@ -245,8 +253,12 @@ class AccountStore(SqliteDB):
         # sign-in link while source_capture is on; a device sign-in's surface
         # and AI app, kept with it and its session (the label's reading).
         self._ensure_columns("login_links", {"source": "TEXT"})
+        self._ensure_columns("login_links", {"invite_hash": "TEXT", "code_hash": "TEXT",      # 0.80.0
+                                             "code_tries": "INTEGER NOT NULL DEFAULT 0"})
         self._ensure_columns("device_codes", {"surface": "TEXT", "client": "TEXT"})
         self._ensure_columns("sessions", {"surface": "TEXT", "client": "TEXT"})
+        # 0.78.0 (cct_common.team_check): a team application's FRC check, for a 0.76/0.77 database.
+        self._ensure_columns("team_groups", {"check_state": "TEXT", "check_data": "TEXT", "checked_at": "REAL"})
 
     # ── identities ────────────────────────────────────────────────────────
 
@@ -293,9 +305,9 @@ class AccountStore(SqliteDB):
         A new account gets its welcome page once (take_welcome).
         ref: the share code this sign-up came from (0.49.0): a new account
         is recorded as referred by its sharer, while referrals are on.
-        source: {ref, surface, client} a new account records as its
-        signup_ref, signup_surface and signup_client (0.62.0,
-        cct_common.measure; None while source_capture is off).
+        source: {ref, src, surface, client} a new account records as its
+        signup_ref, signup_src (0.75.0), signup_surface and signup_client
+        (0.62.0, cct_common.measure; None while source_capture is off).
         outcome: a dict to fill with "new": whether this made the account."""
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider: {provider!r}")
@@ -381,30 +393,82 @@ class AccountStore(SqliteDB):
     # ── email sign-in links ───────────────────────────────────────────────
 
     def create_login_link(self, email: str, *, ip: Optional[str] = None, ref: Optional[str] = None,
-                          source: Optional[dict] = None) -> str:
+                          source: Optional[dict] = None, invite: Optional[str] = None,
+                          code_out: Optional[dict] = None) -> str:
         """A one-time sign-in secret for this email (put it in the emailed
         link). Raises RateLimited past the per-email / per-IP limits.
         ref: the share code the sign-up came from, kept with the link while
-        referrals are on (0.49.0)."""
+        referrals are on (0.49.0).
+
+        0.80.0, while teams is on (team accounts Q11, Q16): invite, the
+        team invite link's token or join code the sign-in started from; a
+        live one counts this email against the invite (LINKS_PER_INVITE_PER_HOUR)
+        instead of the IP, so a team on one school network can all sign in.
+        code_out: a dict that gets "code", a 6-digit code for the email, to
+        type where the link was asked for (link filters, another device)."""
         email = normalize_email(email)
         from .referrals import carried
+        from .teams import TeamStore, _hash as invite_hash, normalize_code
         ref = carried(self.tokens.path, ref)
+        teams_on = self._setting("teams") is True
+        inv = None
+        if teams_on and invite and TeamStore(self.tokens.path, clock=self._clock).invite_group(invite) is not None:
+            inv = invite_hash(normalize_code(invite) or str(invite).strip())
+        code = f"{secrets.randbelow(10 ** 6):06d}" if (teams_on and code_out is not None) else None
         now = self._clock()
         with self._write() as db:
             since = now - 3600
             n_email = db.execute("SELECT COUNT(*) FROM login_links WHERE email = ? AND created_at > ?",
                                  (email, since)).fetchone()[0]
-            n_ip = db.execute("SELECT COUNT(*) FROM login_links WHERE ip = ? AND created_at > ?",
-                              (ip, since)).fetchone()[0] if ip else 0
-            if n_email >= LINKS_PER_EMAIL_PER_HOUR or n_ip >= LINKS_PER_IP_PER_HOUR:
+            if inv is not None:
+                n_inv = db.execute("SELECT COUNT(*) FROM login_links WHERE invite_hash = ? AND created_at > ?",
+                                   (inv, since)).fetchone()[0]
+                over = n_inv >= LINKS_PER_INVITE_PER_HOUR
+            else:
+                n_ip = db.execute("SELECT COUNT(*) FROM login_links WHERE ip = ? AND created_at > ? "
+                                  "AND invite_hash IS NULL", (ip, since)).fetchone()[0] if ip else 0
+                over = n_ip >= LINKS_PER_IP_PER_HOUR
+            if n_email >= LINKS_PER_EMAIL_PER_HOUR or over:
                 raise RateLimited()
             token = secrets.token_urlsafe(32)
             db.execute(
-                "INSERT INTO login_links (token_hash, email, ip, created_at, expires_at, ref_code, source) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO login_links (token_hash, email, ip, created_at, expires_at, ref_code, source, "
+                "invite_hash, code_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (_hash(token), email, ip, now, now + LOGIN_LINK_TTL_S, ref,
-                 json.dumps(source) if source else None))
+                 json.dumps(source) if source else None, inv, _hash(f"{email}:{code}") if code else None))
+        if code:
+            code_out["code"] = code
         return token
+
+    def redeem_login_code(self, email: str, code: str, *, ip: Optional[str] = None,
+                          outcome: Optional[dict] = None) -> Optional[str]:
+        """0.80.0: the 6-digit code from the newest live sign-in email to
+        this address, typed instead of opening its link. Account id, or None;
+        CODE_TRIES wrong codes use the email's live links up."""
+        try:
+            email = normalize_email(email)
+        except ValueError:
+            return None
+        code = "".join(c for c in str(code or "") if c.isdigit())
+        now = self._clock()
+        with self._write() as db:
+            live = db.execute("SELECT * FROM login_links WHERE email = ? AND used_at IS NULL AND expires_at >= ? "
+                              "AND code_hash IS NOT NULL ORDER BY created_at DESC", (email, now)).fetchall()
+            if not live:
+                return None
+            row = next((r for r in live if len(code) == 6 and secrets.compare_digest(
+                r["code_hash"], _hash(f"{email}:{code}"))), None)
+            if row is None or row["code_tries"] >= CODE_TRIES:
+                for r in live:
+                    db.execute("UPDATE login_links SET code_tries = code_tries + 1, "
+                               "used_at = CASE WHEN code_tries + 1 >= ? THEN ? ELSE used_at END "
+                               "WHERE token_hash = ?", (CODE_TRIES, now, r["token_hash"]))
+                return None
+            db.execute("UPDATE login_links SET used_at = ? WHERE token_hash = ?", (now, row["token_hash"]))
+            ref = row["ref_code"]
+            source = json.loads(row["source"]) if row["source"] else None
+        return self.sign_in("email", email, email, email_verified=True, ip=ip, ref=ref,
+                            source=source, outcome=outcome)
 
     def _claim_signup(self, ip: Optional[str]) -> bool:
         """True (and counted) if this IP may give one more new account its
@@ -590,8 +654,8 @@ class AccountStore(SqliteDB):
         with self._read() as db:
             accounts = [dict(r) for r in db.execute(
                 f"SELECT a.id, a.email, {self._LAST_SIGN_IN_SQL} AS last FROM accounts a "
-                f"WHERE a.email NOT LIKE 'deleted:%' AND {self._LAST_SIGN_IN_SQL} < ?",
-                (now - DEAD_ACCOUNT_IDLE_S + REMINDER_LEAD_S,)).fetchall()]
+                f"WHERE a.email NOT LIKE 'deleted:%' AND a.email NOT LIKE ? AND {self._LAST_SIGN_IN_SQL} < ?",
+                (POOL_LIKE, now - DEAD_ACCOUNT_IDLE_S + REMINDER_LEAD_S)).fetchall()]   # a team pool never signs in
 
         for a in accounts:
             idle = now - a["last"]
@@ -606,6 +670,11 @@ class AccountStore(SqliteDB):
                     self.delete_account(a["id"])
                     done["accounts_deleted"] += 1
         self.purge_expired()
+        try:                                     # 0.82.0: team bump requests, 30 days; a waiting one past its day
+            from .teams import TeamStore
+            TeamStore(self.tokens.path, clock=self._clock).purge_bumps()
+        except Exception:
+            pass                                 # tomorrow's run tries again
         # The newsletter list in Brevo against who's subscribed here (0.39.0),
         # once it's set up (until then the counts are as they always were).
         from .newsletter_sync import NewsletterSync
@@ -778,7 +847,8 @@ class AccountStore(SqliteDB):
         """Remove the personal data: email, identities, sessions, pending
         sign-in links, saved designs (0.34.0), newsletter choices (0.36.0) and
         printer settings (0.41.0), referral records (0.49.1), where the
-        account came from (signup_ref, signup_surface, signup_client; 0.62.3),
+        account came from (signup_ref, signup_surface, signup_client; 0.62.3;
+        signup_src, 0.75.0),
         what the apps keep for it (cct_common.app_data, 0.66.0: its records
         and jobs now, its files in each app's storage queued for the purge).
         Ledger rows and receipts (0.40.0) stay (financial records) but point
@@ -806,6 +876,9 @@ class AccountStore(SqliteDB):
             _reports_forget(db, account_id, row["email"])    # the words stay; account, address and design go
             db.execute("DELETE FROM data_exports WHERE account_id = ?", (account_id,))
             _projects_forget(db, account_id)    # 0.46.0
+            _author_forget(db, account_id)      # 0.72.0: its conversations, either side
+            _teams_forget(db, account_id)       # 0.76.0: its team membership; the pool's rows lose who spent
+            _import_forget(db, account_id)      # 0.79.0 (D-45 Q8): its refused imports keep no account
             _referrals_forget(db, account_id)   # 0.49.1: kept only while both accounts are open
             _app_data_forget(db, account_id, now)   # 0.66.0: every app's, from any app's server
             db.execute("UPDATE sessions SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL",
@@ -813,7 +886,7 @@ class AccountStore(SqliteDB):
             # Where the account came from goes with the email (0.62.3; privacy
             # policy section 8: removed within 30 days of a deletion).
             db.execute("UPDATE accounts SET email = ?, signup_ref = NULL, signup_surface = NULL, "
-                       "signup_client = NULL WHERE id = ?", (f"deleted:{account_id}", account_id))
+                       "signup_client = NULL, signup_src = NULL WHERE id = ?", (f"deleted:{account_id}", account_id))
             db.execute("INSERT OR IGNORE INTO closed_emails (email_hash, closed_at) VALUES (?, ?)",
                        (_hash(row["email"]), now))
         from .newsletter_sync import kick
@@ -825,11 +898,12 @@ class AccountStore(SqliteDB):
         delete_account cleared it, or a row restored from a backup)."""
         now = self._clock()
         with self._write() as db:
-            db.execute("UPDATE accounts SET signup_ref = NULL, signup_surface = NULL, signup_client = NULL "
-                       "WHERE email LIKE 'deleted:%' AND (signup_ref IS NOT NULL OR signup_surface IS NOT NULL "
-                       "OR signup_client IS NOT NULL)")
+            db.execute("UPDATE accounts SET signup_ref = NULL, signup_surface = NULL, signup_client = NULL, "
+                       "signup_src = NULL WHERE email LIKE 'deleted:%' AND (signup_ref IS NOT NULL "
+                       "OR signup_surface IS NOT NULL OR signup_client IS NOT NULL OR signup_src IS NOT NULL)")
             db.execute("DELETE FROM login_links WHERE created_at < ?", (now - 24 * 3600,))
             _site_signups_purge(db, now)          # 0.67.0: the website box's unconfirmed sign-ups, at 7 days
+            _import_purge(db, now)                # 0.79.0 (D-45 Q8): a refused import's account, at 90 days
             # ... and its subscribers who since made an account on a server
             # still on an older cct_common: the account takes the rows over.
             for r in db.execute("SELECT DISTINCT account_id FROM newsletter_consents "

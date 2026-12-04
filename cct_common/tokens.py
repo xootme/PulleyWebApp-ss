@@ -90,6 +90,16 @@ class BudgetReached(Exception):
         self.budget, self.spent, self.needed = budget, spent, needed
 
 
+class MemberLimitReached(Exception):
+    """Raised by TokenStore.charge when a team member's daily limit would be
+    passed (cct_common.teams, 0.76.0): their admin sets it; it resets at the
+    team's midnight (resets_at)."""
+
+    def __init__(self, limit: int, bumps: int, used: int, needed: int, resets_at: float):
+        super().__init__(f"team daily limit {limit}+{bumps} reached ({used} used, {needed} more needed)")
+        self.limit, self.bumps, self.used, self.needed, self.resets_at = limit, bumps, used, needed, resets_at
+
+
 class InsufficientTokens(Exception):
     """Raised by TokenStore.charge when the balance can't cover the cost."""
 
@@ -119,6 +129,9 @@ class Quote:
     # spends unlocked). Settle them with settle_rides once it's known
     # whether this download was sent in full.
     rides: tuple = ()
+    # 0.76.0 (cct_common.teams): the member a team pool paid for (account_id
+    # is then the pool); None otherwise. Their saved designs keep it.
+    member_id: Optional[str] = None
 
 
 def format_tier(fmt: str) -> str:
@@ -214,6 +227,10 @@ class TokenStore(SqliteDB):
         self._ensure_columns("ledger", {"surface": "TEXT", "client": "TEXT"})
         self._ensure_columns("accounts", {"signup_ref": "TEXT", "signup_surface": "TEXT",
                                           "signup_client": "TEXT"})
+        # 0.75.0: the outside site it came from (the website's cct_land).
+        self._ensure_columns("accounts", {"signup_src": "TEXT"})
+        # 0.76.0 (cct_common.teams): on a team pool's rows, the member who spent.
+        self._ensure_columns("ledger", {"member_id": "TEXT"})
         # The business settings live in the same database: open them now,
         # outside any transaction (settings.py says why). Prices, the grant
         # and the rest are then read where used, without writing.
@@ -301,10 +318,13 @@ class TokenStore(SqliteDB):
             return account_id
 
     def record_signup_source(self, account_id: str, source: dict) -> None:
-        """A new account's signup_ref, signup_surface and signup_client (0.62.0)."""
+        """A new account's signup_ref, signup_surface and signup_client (0.62.0)
+        and signup_src (0.75.0)."""
         with self._write() as db:
-            db.execute("UPDATE accounts SET signup_ref = ?, signup_surface = ?, signup_client = ? WHERE id = ?",
-                       (source.get("ref"), source.get("surface"), source.get("client"), account_id))
+            db.execute("UPDATE accounts SET signup_ref = ?, signup_src = ?, signup_surface = ?, signup_client = ? "
+                       "WHERE id = ?",
+                       (source.get("ref"), source.get("src"), source.get("surface"), source.get("client"),
+                        account_id))
 
     def account_by_email(self, email: str) -> Optional[str]:
         with self._read() as db:
@@ -502,7 +522,8 @@ class TokenStore(SqliteDB):
     def charge(self, account_id: str, key: str, fmt: str, *,
                detail: Optional[str] = None, session_id: Optional[int] = None,
                daily_budget: Optional[int] = None, surface: Optional[str] = None,
-               client: Optional[str] = None) -> Iterator[Quote]:
+               client: Optional[str] = None, member_id: Optional[str] = None,
+               group_id: Optional[str] = None) -> Iterator[Quote]:
         """Charge for one download around the code that generates it.
 
         Takes the tokens up front (raising InsufficientTokens, with nothing
@@ -518,6 +539,11 @@ class TokenStore(SqliteDB):
         surface and client say where it came from (cct_common.measure; None
         while source_capture is off); a refund carries its spend's.
 
+        member_id and group_id (0.76.0): account_id is that team's pool,
+        paying for this member. Their daily limit (teams.limit_in) is checked
+        in the same lock and raises MemberLimitReached; with the device
+        limit too, the one with less room left is the one raised.
+
         The prices and the unlock window are read before the lock (0.61.4):
         a setting not in the cache is read on a second connection, and on
         Postgres the requests waiting for the lock can hold every one the
@@ -529,21 +555,31 @@ class TokenStore(SqliteDB):
             spend_id = None
             rides = self._ride(db, account_id, key, q.held_tier, now, window)
             if q.cost:
+                refusals = []
                 if daily_budget is not None and session_id is not None:
                     spent = self._session_spent(db, session_id, now)
                     if spent + q.cost > daily_budget:
-                        raise BudgetReached(daily_budget, spent, q.cost)
+                        refusals.append((daily_budget - spent, BudgetReached(daily_budget, spent, q.cost)))
+                if member_id is not None and group_id is not None:
+                    from .teams import limit_in
+                    st = limit_in(db, group_id, member_id, account_id, now)
+                    if st is not None and st["used"] + q.cost > st["limit"] + st["bumps"]:
+                        refusals.append((st["limit"] + st["bumps"] - st["used"],
+                                         MemberLimitReached(st["limit"], st["bumps"], st["used"], q.cost,
+                                                            st["resets_at"])))
+                if refusals:
+                    raise min(refusals, key=lambda r: r[0])[1]
                 bal = self._balance(db, account_id)
                 if bal < q.cost:
                     raise InsufficientTokens(q.cost, bal)
                 spend_id = db.execute(
                     """INSERT INTO ledger (account_id, ts, kind, amount, design_key, tier, fmt, detail, session_id, app,
-                                           surface, client)
-                       VALUES (?, ?, 'spend', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                           surface, client, member_id)
+                       VALUES (?, ?, 'spend', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                     (account_id, now, -q.cost, key, q.tier, q.fmt, detail, session_id,
-                     self.app, surface, client)).fetchone()[0]
+                     self.app, surface, client, member_id)).fetchone()[0]
         try:
-            yield replace(q, spend_id=spend_id, account_id=account_id, key=key, rides=rides)
+            yield replace(q, spend_id=spend_id, account_id=account_id, key=key, rides=rides, member_id=member_id)
         except BaseException:
             if spend_id is not None:
                 self.refund_undelivered(spend_id, detail="export failed")
@@ -553,10 +589,10 @@ class TokenStore(SqliteDB):
             with self._write() as db:
                 db.execute(
                     """INSERT INTO ledger (account_id, ts, kind, amount, design_key, tier, fmt, detail, session_id, app,
-                                           surface, client)
-                       VALUES (?, ?, 'download', 0, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                           surface, client, member_id)
+                       VALUES (?, ?, 'download', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (account_id, self._clock(), key, q.tier, q.fmt, detail, session_id, self.app,
-                     surface, client))
+                     surface, client, member_id))
 
     # ── rides: a download that leans on a spend not settled yet (0.60.1) ──
     #
@@ -684,11 +720,11 @@ class TokenStore(SqliteDB):
             try:
                 db.execute(
                     """INSERT INTO ledger (account_id, ts, kind, amount, ref, design_key, tier, fmt, detail, session_id, app,
-                                           surface, client)
-                       VALUES (?, ?, 'refund', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                           surface, client, member_id)
+                       VALUES (?, ?, 'refund', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (row["account_id"], self._clock(), -row["amount"], f"spend:{spend_id}",
                      row["design_key"], row["tier"], row["fmt"], detail, row["session_id"],
-                     row["app"], row["surface"], row["client"]))
+                     row["app"], row["surface"], row["client"], row["member_id"]))
             except INTEGRITY_ERRORS:
                 return False
         return True

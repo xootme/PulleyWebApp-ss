@@ -384,6 +384,8 @@ def register_saved_designs(app, charges) -> SavedDesigns:
 
     from .share_links import BANNER, GONE, NOTICE, Full as SharesFull, ShareLinks, link as share_link
     shares = ShareLinks(tokens.path)
+    from .author_questions import SWITCH, AuthorQuestions, questions_on
+    asking = AuthorQuestions(tokens.path)         # 0.72.0: "Ask the author", its switch per link
 
     def naming() -> bool:                    # 0.61.0: named shares, with what they need
         return setting(tokens.path, "named_shares") is True and setting(tokens.path, "my_account_button") is True
@@ -525,13 +527,22 @@ def register_saved_designs(app, charges) -> SavedDesigns:
                     "aria-label='Share link' onclick='this.select()'>"
                     f"<div class='sub'>Shared · opened {got['opens']} time{'' if got['opens'] == 1 else 's'}</div>"
                     f"<form method='post' action='designs/{sid}'><input type='hidden' name='action' value='unshare'>"
-                    "<button type='submit'>Stop sharing</button></form></div>")
+                    f"<button type='submit'>Stop sharing</button></form>{ask_box(sid, got['code'])}</div>")
         warn = html.escape(json.dumps(NOTICE.format(tool=title(r["app"]))), quote=True)   # a JS string, in an attribute
         with_note = ("<label class='sub'><input type='checkbox' name='include_note' value='1'> Include my note "
                      "in the link</label>") if marking() and r.get("note") else ""
         return (f"<form class='share' method='post' action='designs/{sid}' "
                 f"onsubmit=\"return confirm({warn})\"><input type='hidden' name='action' value='share'>"
                 f"{with_note}<button type='submit'>{'Get a public link' if naming() else 'Share'}</button></form>")
+
+    def ask_box(sid: str, code: str) -> str:
+        """The author's switch for questions on this link (0.72.0), ticked by default."""
+        if not questions_on(tokens.path):
+            return ""
+        ticked = " checked" if asking.link_state(code) == "open" else ""
+        return (f"<form method='post' action='designs/{sid}/questions'><input type='hidden' name='on' value='0'>"
+                f"<label class='sub'><input type='checkbox' name='on' value='1'{ticked} "
+                f"onchange='this.form.submit()'> {html.escape(SWITCH)}</label></form>")
 
     def update(saved_id):
         if not on():
@@ -604,7 +615,9 @@ def register_saved_designs(app, charges) -> SavedDesigns:
             return jsonify({"error": GONE}), 404
         from .referrals import referrals_on
         # Referrals (0.49.0): only while on, the page carries this code through a sign-up it starts.
-        r = jsonify({**got, "banner": BANNER, **({"referral": True} if referrals_on(tokens.path) else {})})
+        ask = questions_on(tokens.path) and asking.link_state(code) == "open"     # 0.72.0: the button
+        r = jsonify({**got, "banner": BANNER, **({"referral": True} if referrals_on(tokens.path) else {}),
+                     **({"ask": True} if ask else {})})
         r.headers["Cache-Control"] = "no-store"
         return r
 

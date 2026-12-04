@@ -171,7 +171,8 @@ class Notices(SqliteDB):
         skip = reviewer_email()
         run = db.execute("SELECT started_at FROM notice_runs WHERE notice_id = ?", (notice_id,)).fetchone()
         cut = "" if run is None else " AND created_at <= ?"
-        rows = db.execute("SELECT id, email FROM accounts WHERE email NOT LIKE 'deleted:%'" + cut +
+        rows = db.execute("SELECT id, email FROM accounts WHERE email NOT LIKE 'deleted:%' "
+                          "AND email NOT LIKE 'pool:%'" + cut +   # a team pool (0.76.0) isn't a person
                           " ORDER BY created_at, id", () if run is None else (run["started_at"],)).fetchall()
         return [(r["id"], r["email"]) for r in rows if str(r["email"]).strip().lower() != skip]
 

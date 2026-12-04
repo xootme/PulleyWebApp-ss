@@ -127,6 +127,10 @@ class Receipts(SqliteDB):
                 "ORDER BY p.completed_at, p.order_id").fetchall()
             for p in rows:
                 email = p["email"] if p["email"] and not p["email"].startswith("deleted:") else DELETED
+                if str(p["email"] or "").startswith("pool:"):          # 0.81.0: a team's pool, bought by an admin
+                    by = p["bought_by"] if "bought_by" in p.keys() else None
+                    row = db.execute("SELECT email FROM accounts WHERE id = ?", (by,)).fetchone() if by else None
+                    email = row["email"] if row and not row["email"].startswith("deleted:") else DELETED
                 data = {"seller": SELLER, "email": email, "provider": p["provider"], "order_id": p["order_id"],
                         "payment_ref": p["payment_ref"], "tokens": int(p["tokens"]), "cents": int(p["cents"]),
                         "currency": "USD", "bonus_tokens": int(p["bonus_tokens"] or 0),

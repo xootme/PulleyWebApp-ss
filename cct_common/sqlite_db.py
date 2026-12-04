@@ -26,6 +26,14 @@ Durability and concurrency (see PulleyWebApp-ss ADR-008 "data safety"):
   SQLite only undoes the one INSERT. Connections come from a small pool per
   database URL, with server-side prepared statements off so it also works
   behind a transaction-mode pooler (Neon's pooled endpoint, PgBouncer).
+- On Postgres the stores' schema statements (CREATE ... IF NOT EXISTS,
+  _ensure_columns) wait for the process's first read or write of that
+  database (0.87.0, the owner's "neon recs"), so a server started for a
+  request that needs no data (a bot, a static file) never wakes Neon. That
+  first use runs every store's pending statements, in the order the stores
+  were made, in one transaction under the write lock, once per process; it
+  can't sit inside another store's transaction, being the first. A store
+  made after it runs its own at once, as every store did before.
 - integrity_check() and backup() are the SQLite startup check and the
   scheduled copy; on Postgres the provider's backups (Neon point-in-time
   restore) take backup()'s place.
@@ -37,6 +45,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from typing import Iterator
 
@@ -44,6 +53,27 @@ from . import forksafe
 
 POSTGRES_PREFIXES = ("postgresql://", "postgres://")
 _PG_WRITE_LOCK = 0x4343545F4442   # arbitrary constant key: "CCT_DB"
+
+# When this process last used each database (time.monotonic()), for writes
+# that can wait until the database is awake anyway (0.86.0: server_use; Neon
+# sleeps after 5 quiet minutes, and any query wakes it).
+_LAST_USED: dict = {}
+
+
+def last_used(path) -> float:
+    """time.monotonic() of this process's last read or write of `path`; 0 if never."""
+    return _LAST_USED.get(str(path), 0.0)
+
+
+# Postgres schema setup at the first use (0.87.0). _PENDING: URL -> stores
+# made before it, in order; _WARM: URLs whose first use has run them;
+# _SCHEMA_DONE: (URL, statement) already run, which a store with the same
+# schema skips. A forked worker keeps its parent's (the database has them).
+_PENDING: dict = {}
+_WARM: set = set()
+_SCHEMA_DONE: set = set()
+_SCHEMA_LOCK = threading.RLock()
+forksafe.renew_after_fork(globals(), "_SCHEMA_LOCK", factory=threading.RLock)
 
 
 def is_postgres(path) -> bool:
@@ -112,13 +142,14 @@ _INSERT = re.compile(r"\s*INSERT\b", re.I)
 class _PgConnection:
     """Presents a psycopg connection with sqlite3's execute() and SQL dialect."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, savepoints: bool = True):
         self._conn = conn
+        self._savepoints = savepoints
 
     def execute(self, sql: str, params=()):
         params = tuple(params) if params else ()
         sql = _pg_sql(sql, bool(params))
-        if _INSERT.match(sql) and self._conn.info.transaction_status == _in_transaction():
+        if self._savepoints and _INSERT.match(sql) and self._conn.info.transaction_status == _in_transaction():
             with self._conn.transaction():          # nested: a savepoint, undone alone on an error
                 return self._conn.execute(sql, params or None)
         return self._conn.execute(sql, params or None)
@@ -204,13 +235,13 @@ class SqliteDB:
 
     def __init__(self, path: str, schema: str):
         self.path = path
+        self._schema_pending: list = []
         if self.is_postgres:
             # Under the write lock: several servers starting at once must
-            # not race each other creating the same tables.
-            with self._write() as db:
-                for stmt in _pg_ddl(schema).split(";"):
-                    if stmt.strip():
-                        db.execute(stmt)
+            # not race each other creating the same tables. At the
+            # database's first use in this process, or now if that's past.
+            self._schema_pending = [s.strip() for s in _pg_ddl(schema).split(";") if s.strip()]
+            self._schema_wait()
             return
         parent = os.path.dirname(os.path.abspath(path))
         os.makedirs(parent, exist_ok=True)
@@ -230,9 +261,52 @@ class SqliteDB:
         db.execute("PRAGMA foreign_keys=ON")
         return db
 
+    def _schema_wait(self) -> None:
+        """Before the database's first use: join the stores waiting for it.
+        After: run this store's pending statements now."""
+        with _SCHEMA_LOCK:
+            if self.path not in _WARM:
+                waiting = _PENDING.setdefault(self.path, [])
+                if not any(s is self for s in waiting):
+                    waiting.append(self)
+                return
+        self._schema_ready()
+
+    def _schema_ready(self) -> None:
+        """Run what's pending: every waiting store's statements at the first
+        use, then only this store's (0.87.0)."""
+        if self.path in _WARM and not getattr(self, "_schema_pending", None):
+            return
+        with _SCHEMA_LOCK:
+            stores = _PENDING.get(self.path, [])
+            stores = stores + [self] if not any(s is self for s in stores) else list(stores)
+            todo = []
+            for st in stores:
+                for stmt in getattr(st, "_schema_pending", []):
+                    if (self.path, stmt) not in _SCHEMA_DONE and stmt not in todo:
+                        todo.append(stmt)
+            if todo:
+                with self._pg_write() as db:          # on an error all stays pending, for the next use
+                    for stmt in todo:
+                        db.execute(stmt)
+                _SCHEMA_DONE.update((self.path, s) for s in todo)
+            for st in stores:
+                st._schema_pending = []
+            _PENDING.pop(self.path, None)
+            _WARM.add(self.path)
+
+    @contextmanager
+    def _pg_write(self) -> Iterator:
+        with _pool(self.path).connection() as conn:
+            with conn.transaction():
+                conn.execute("SELECT pg_advisory_xact_lock(%s)", (_PG_WRITE_LOCK,))
+                yield _PgConnection(conn)
+
     @contextmanager
     def _read(self) -> Iterator:
+        _LAST_USED[self.path] = time.monotonic()
         if self.is_postgres:
+            self._schema_ready()
             with _pool(self.path).connection() as conn:
                 yield _PgConnection(conn)
             return
@@ -244,12 +318,37 @@ class SqliteDB:
 
     @contextmanager
     def _write(self) -> Iterator:
+        _LAST_USED[self.path] = time.monotonic()
         if self.is_postgres:
-            with _pool(self.path).connection() as conn:
-                with conn.transaction():
-                    conn.execute("SELECT pg_advisory_xact_lock(%s)", (_PG_WRITE_LOCK,))
-                    yield _PgConnection(conn)
+            self._schema_ready()
+            with self._pg_write() as db:
+                yield db
             return
+        with self._sqlite_write() as db:
+            yield db
+
+    @contextmanager
+    def _unlocked_write(self, transaction: bool = True) -> Iterator:
+        """A write that needs no ordering against any other (0.86.0:
+        server_use's additive upserts, each atomic): on Postgres without the
+        global advisory lock and its wait, without a savepoint per INSERT,
+        and with transaction=False a single statement in autocommit (one
+        round trip). It doesn't count as using the database (last_used).
+        SQLite still takes BEGIN IMMEDIATE."""
+        if self.is_postgres:
+            self._schema_ready()
+            with _pool(self.path).connection() as conn:
+                if not transaction:
+                    yield _PgConnection(conn, savepoints=False)
+                    return
+                with conn.transaction():
+                    yield _PgConnection(conn, savepoints=False)
+            return
+        with self._sqlite_write() as db:
+            yield db
+
+    @contextmanager
+    def _sqlite_write(self) -> Iterator:
         db = self._connect()
         try:
             db.execute("BEGIN IMMEDIATE")
@@ -264,12 +363,15 @@ class SqliteDB:
 
     def _ensure_columns(self, table: str, columns: dict) -> None:
         """Add columns that a newer version of a schema introduced to a
-        database created by an older one ({name: "TYPE ..."})."""
+        database created by an older one ({name: "TYPE ..."}). On Postgres
+        they wait with the store's schema (0.87.0)."""
+        if self.is_postgres:
+            self._schema_pending = getattr(self, "_schema_pending", []) + [
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {_pg_ddl(decl)}"
+                for name, decl in columns.items()]
+            self._schema_wait()
+            return
         with self._write() as db:
-            if self.is_postgres:
-                for name, decl in columns.items():
-                    db.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {_pg_ddl(decl)}")
-                return
             have = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
             for name, decl in columns.items():
                 if name not in have:

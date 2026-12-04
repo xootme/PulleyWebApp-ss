@@ -147,8 +147,18 @@ class DataExport:
                                         "WHERE account_id = ? ORDER BY app, kind, name", (acct,))
             prefix = prefix_for(acct)
             file_sets = [(app, st, names) for app, st in files for names in [st.list(prefix)] if names]
+            from .author_questions import EXPORT_LINE, AuthorQuestions
+            conversations = AuthorQuestions(tokens.path, clock=accounts._clock).for_account(acct)   # 0.72.0
+            from .import_gate import EXPORT_LINE as IMPORTS_LINE, ImportGate
+            from .teams import EXPORT_ADMIN_LINE, EXPORT_MEMBER_LINE, export_for     # 0.83.0
+            gate = ImportGate(tokens.path, clock=accounts._clock)
+            with tokens._read() as db:
+                membership, team = export_for(db, acct, has_payments=gate._has(db, "payments"))
+            refusals = gate.refusals(acct)                                     # 0.79.0 (D-45 Q8)
             readme = README_TEXT
-            lines = (APPS_LINE if app_records else "") + (FILES_LINE if file_sets else "")
+            lines = ((EXPORT_LINE if conversations else "") + (IMPORTS_LINE if refusals else "")
+                     + (EXPORT_MEMBER_LINE if membership else "") + (EXPORT_ADMIN_LINE if team else "")
+                     + (APPS_LINE if app_records else "") + (FILES_LINE if file_sets else ""))
             if lines:
                 at = readme.index("\n", readme.index(_APPS_AFTER)) + 1
                 readme = readme[:at] + lines + readme[at:]
@@ -265,6 +275,24 @@ class DataExport:
                 put(f"apps/{r['app']}/{r['kind']}/{r['name']}.json", {
                     "created": _iso(r["created_at"]), "updated": _iso(r["modified_at"]),
                     "data": json.loads(r["body"])})
+            if membership:                                  # 0.83.0: the account's team
+                when = lambda v: _iso(v) if v else None     # noqa: E731
+                put("membership.json", {**membership, "joined": when(membership["joined"]),
+                                        "left": when(membership["left"]),
+                                        "said_13_or_older": when(membership["said_13_or_older"]),
+                                        "pool_downloads": [{"date": when(r["ts"]), "what": r["kind"], "tool": r["app"],
+                                                            "format": r["fmt"], "tokens": -int(r["amount"])}
+                                                           for r in membership["pool_downloads"]]})
+            if team:
+                put("team.json", {**team, "members": [{**r, "joined_at": _iso(r["joined_at"]), "left_at": _iso(r["left_at"])}
+                                                      for r in team["members"]],
+                                  "pool": [{**r, "ts": _iso(r["ts"])} for r in team["pool"]],
+                                  "orders": [{**r, "completed_at": _iso(r["completed_at"])} for r in team["orders"]]})
+            if refusals:                                    # 0.79.0 (D-45 Q8): tool and time, nothing else
+                put("import_refusals.json", [{"date": _iso(r["ts"]), "tool": r["app"]} for r in refusals])
+            if conversations:                               # 0.72.0: "Ask the author", never the text
+                put("messages.json", [{**c, "began": _iso(c["began"]), "last_message": _iso(c["last_message"])}
+                                      for c in conversations])
             for app, st, names in file_sets:                # 0.70.0: the account's folder, as stored
                 for name in names:
                     with st.open(name) as src, z.open(f"apps/{app}/files/{name[len(prefix):]}", "w",

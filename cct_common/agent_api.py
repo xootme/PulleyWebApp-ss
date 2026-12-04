@@ -225,6 +225,8 @@ def register_agent_api(app, desc: Description, *, check, files, quote=None, desi
     from .server_use import register_server_use
     from .shared_static import register_shared_static
     register_server_use(app, tool=desc.app)
+    from .security_headers import register_nosniff
+    register_nosniff(app)                  # 0.71.2: X-Content-Type-Options on every response
     register_shared_static(app)            # static/cct/: the shared page files (0.29.0)
     from . import agent_links
     agent_links.install(app)               # ?cct_link=<key> for a long link (0.71.0)

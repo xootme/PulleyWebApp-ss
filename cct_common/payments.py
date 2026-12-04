@@ -203,20 +203,23 @@ class Payments(SqliteDB):
         super().__init__(tokens.path, _SCHEMA)
         self._receipts = None
         self._ensure_columns("payments", _REWARD_COLUMNS)
+        # 0.81.0 (cct_common.teams): the team admin who bought for the pool (account_id is the pool).
+        self._ensure_columns("payments", {"bought_by": "TEXT"})
         with self._write() as db:
             db.execute("CREATE INDEX IF NOT EXISTS payments_payer ON payments (payer_key)")
         self.tokens = tokens
         self.clock = clock
 
     def record(self, provider: str, order_id: str, account_id: str, pack: Pack, *,
-               surface: Optional[str] = None, ref: Optional[str] = None) -> None:
+               surface: Optional[str] = None, ref: Optional[str] = None, bought_by: Optional[str] = None) -> None:
         """A new order. surface and ref: where it was made (0.62.0; None
-        while source_capture is off)."""
+        while source_capture is off). bought_by (0.81.0): the team admin
+        buying for the pool that account_id is."""
         with self._write() as db:
             db.execute("INSERT INTO payments (order_id, provider, account_id, pack_id, tokens, cents, "
-                       "status, created_at, surface, ref) VALUES (?, ?, ?, ?, ?, ?, 'created', ?, ?, ?)",
+                       "status, created_at, surface, ref, bought_by) VALUES (?, ?, ?, ?, ?, ?, 'created', ?, ?, ?, ?)",
                        (order_id, provider, account_id, pack.id, pack.tokens, pack.cents, self.clock(),
-                        surface, ref))
+                        surface, ref, bought_by))
 
     def get(self, provider: str, order_id: str) -> Optional[dict]:
         with self._read() as db:
@@ -250,6 +253,10 @@ class Payments(SqliteDB):
             raise PaymentError("unknown order")
         if currency.upper() != "USD" or int(paid_cents) != order["cents"]:
             raise PaymentError(f"paid {paid_cents} {currency}, expected {order['cents']} USD")
+        if str(self.tokens.account_email(order["account_id"]) or "").startswith("pool:"):
+            credited = self._complete_pool(order, payment_ref)        # 0.81.0: a team's pool
+            self._receipt()
+            return credited
         from .referrals import referrals_on
         from .rewards import rewards_on
         rewards, referrals = rewards_on(self.tokens.path), referrals_on(self.tokens.path)
@@ -329,6 +336,39 @@ class Payments(SqliteDB):
                 paid = on_purchase(db, acct, ref, key, now) if referrals else 0
                 db.execute("UPDATE payments SET payer_key = ?, bonus_rule = ?, bonus_tokens = ?, referral_tokens = ? "
                            "WHERE order_id = ?", (key, rule if bonus else None, bonus, paid, order_id))
+            db.execute("UPDATE payments SET status = 'completed', payment_ref = ?, "
+                       "completed_at = COALESCE(completed_at, ?) WHERE order_id = ? AND status = 'created'",
+                       (payment_ref, self.clock(), order_id))
+        return credited
+
+    def _complete_pool(self, order: dict, payment_ref: str) -> bool:
+        """complete() for a team pool's order (0.81.0): the pack and, for an
+        FRC team inside the team_pool_bonus window, its bonus, in one write.
+        No first-purchase rewards or referrals: the team bonus is the pool's.
+        A refund takes the bonus back in the same share (_take_bonus_back)."""
+        from .rewards import bonus_for
+        from .sqlite_db import INTEGRITY_ERRORS
+        from .teams import bonus_window, frc_pool
+        provider, order_id, pool = order["provider"], order["order_id"], order["account_id"]
+        now = self.tokens._clock()
+        pct = bonus_window(self.tokens.path, now)          # the setting, before the lock
+        ref = f"{provider}:{order_id}"
+        with self._write() as db:
+            pct = pct if frc_pool(db, pool) else 0
+            try:
+                db.execute("INSERT INTO ledger (account_id, ts, kind, amount, ref, detail) "
+                           "VALUES (?, ?, 'purchase', ?, ?, ?)",
+                           (pool, now, order["tokens"], ref, f"{order['tokens']} tokens, {provider} {order_id}"))
+                credited = True
+            except INTEGRITY_ERRORS:
+                credited = False
+            bonus = bonus_for(order["tokens"], pct) if credited else 0
+            if bonus:
+                db.execute("INSERT INTO ledger (account_id, ts, kind, amount, ref, detail) VALUES (?, ?, 'bonus', ?, ?, ?)",
+                           (pool, now, bonus, f"teambonus:{provider}:{order_id}",
+                            f"team bonus +{pct}%: {provider} {order_id}"))
+                db.execute("UPDATE payments SET bonus_rule = 'team', bonus_tokens = ? WHERE order_id = ?",
+                           (bonus, order_id))
             db.execute("UPDATE payments SET status = 'completed', payment_ref = ?, "
                        "completed_at = COALESCE(completed_at, ?) WHERE order_id = ? AND status = 'created'",
                        (payment_ref, self.clock(), order_id))
@@ -766,6 +806,24 @@ def register_payment_routes(app, accounts, *, packs=None,
         with tokens._read() as db:
             return after_paying(db, store.get(provider, order_id))
 
+    def _buyer(acct: str, data) -> tuple:
+        """(the account the order is for, the team admin buying, None) or
+        (None, None, refusal): {"for": "team"} buys for the admin's team pool (0.81.0)."""
+        from .e2e_signin import is_test_account
+        if is_test_account(tokens.path, acct):               # 0.89.0: the end-to-end test's account
+            return None, None, _json_error("A test account can't buy tokens.", 403)
+        if not isinstance(data, dict) or data.get("for") != "team":
+            return acct, None, None
+        from .teams import TeamStore
+        p = TeamStore(tokens.path, clock=tokens._clock).payer(acct)
+        if p is None or p.role != "admin":
+            return None, None, _json_error("Only a team admin can buy for the team's pool.", 403)
+        return p.account_id, acct, None
+
+    def _ours(order, acct) -> bool:
+        """The order is this account's, or one it bought for its team's pool."""
+        return bool(order) and acct is not None and acct in (order["account_id"], order.get("bought_by"))
+
     def _signed_in():
         acct = current_account_id()
         return acct, (None if acct else (jsonify({"error": "Sign in to buy tokens.",
@@ -792,10 +850,17 @@ def register_payment_routes(app, accounts, *, packs=None,
                             "<p><a href='/'>Go to sign in</a></p></body></html>", mimetype="text/html")
         email = tokens.account_email(acct) or ""
         packs, prices = _packs(), tokens.tier_prices()
+        team = None                                  # 0.81.0: ?for=team, a team admin buying for the pool
+        if request.args.get("for") == "team":
+            from .teams import TeamStore
+            ts = TeamStore(tokens.path, clock=tokens._clock)
+            p = ts.payer(acct)
+            if p is not None and p.role == "admin":
+                team = {"name": ts.group(p.group_id)["name"], "pool": p.account_id}
         # Step 6 (0.51.0), while the rewards are on: the offer above the packs, the
         # bonus on each, and the line after a card payment comes back.
         from .rewards import bonus_for, offer_lines, thanks
-        o = _offer(acct) if _rewards_on() else {"pct": 0, "first": False}
+        o = _offer(acct) if (_rewards_on() and team is None) else {"pct": 0, "first": False}
         label = lambda p: (f"<b>{p.price}</b>{p.tokens} tokens"
                            + (f" + {bonus_for(p.tokens, o['pct'])} bonus" if bonus_for(p.tokens, o["pct"]) else ""))
         lines = offer_lines(o)
@@ -808,9 +873,12 @@ def register_payment_routes(app, accounts, *, packs=None,
             order = store.get("stripe", sid)
             if order and order["account_id"] == acct and order["status"] in ("completed", "refunded"):
                 back = f"<p class='ok'>{html.escape(thanks(order['tokens'], _paid_words('stripe', sid)))}</p>"
-        body = [f"<h1>Buy {html.escape(app_name)} tokens</h1>",
-                f"<p>Signed in as <b>{html.escape(email)}</b> · balance "
-                f"<b id='bal'>{tokens.balance(acct)}</b> tokens</p>",
+        who = (f"<p>For <b>{html.escape(team['name'])}</b>'s team pool · pool "
+               f"<b id='bal'>{tokens.balance(team['pool'])}</b> tokens · the receipt goes to "
+               f"{html.escape(email)}</p>" if team else
+               f"<p>Signed in as <b>{html.escape(email)}</b> · balance "
+               f"<b id='bal'>{tokens.balance(acct)}</b> tokens</p>")
+        body = [f"<h1>Buy {html.escape(app_name)} tokens</h1>", who,
                 f"<p class='note'>2D drawing {prices['2d']} tokens · 3D-print (STL) {prices['stl']} · "
                 f"CAD (STEP) {prices['step']}. "
                 "Tokens last as long as you sign in at least once every 5 years."
@@ -828,7 +896,7 @@ def register_payment_routes(app, accounts, *, packs=None,
         if not enabled:
             body.append("<p>Buying tokens isn't open yet.</p>")
         body.append("<p><a href='/'>Back to the app</a></p>")
-        script = """<script>
+        script = f"<script>const FOR = {json.dumps('team' if team else '')};</script>" + """<script>
 const msg = document.getElementById('msg');
 const say = (t, ok) => { msg.textContent = t; msg.className = ok ? 'ok' : ''; };
 async function post(url, data) {
@@ -840,7 +908,7 @@ async function post(url, data) {
 }
 document.querySelectorAll('.pack.stripe').forEach(b => b.addEventListener('click', async () => {
   say('Opening the card payment page…', true);
-  try { location.href = (await post('/api/payments/stripe/checkout', {pack: b.dataset.pack})).url; }
+  try { location.href = (await post('/api/payments/stripe/checkout', {pack: b.dataset.pack, for: FOR})).url; }
   catch (e) { say(e.message); }
 }));
 let ppPack = null;
@@ -852,7 +920,7 @@ function paypalButtons() {
   if (!window.paypal) return;
   paypal.Buttons({
     onClick: (data, actions) => { if (!ppPack) { say('Choose a pack first.'); return actions.reject(); } },
-    createOrder: async () => (await post('/api/payments/paypal/orders', {pack: ppPack})).id,
+    createOrder: async () => (await post('/api/payments/paypal/orders', {pack: ppPack, for: FOR})).id,
     onApprove: async data => {
       try {
         const d = await post('/api/payments/paypal/orders/' + encodeURIComponent(data.orderID) + '/capture');
@@ -894,17 +962,21 @@ function paypalButtons() {
         acct, err = _signed_in()
         if err:
             return err
+        data = request.get_json(silent=True)
+        pay, by, refused = _buyer(acct, data)
+        if refused:
+            return refused
         try:
-            pack = _pack(request.get_json(silent=True))
+            pack = _pack(data)
             if pack.provider != "paypal":
                 raise PaymentError("That pack isn't sold through PayPal.")
-            order_id = pp.create_order(pack, acct, app_name)
+            order_id = pp.create_order(pack, pay, app_name)
         except PaymentError as e:
             return _json_error(e)
         except Exception:
             current_app.logger.exception("PayPal create order failed")
             return _json_error("Couldn't reach PayPal. Please try again.", 502)
-        store.record("paypal", order_id, acct, pack, **_source())
+        store.record("paypal", order_id, pay, pack, bought_by=by, **_source())
         return jsonify({"id": order_id})
 
     def paypal_capture(order_id):
@@ -912,7 +984,7 @@ function paypalButtons() {
         if err:
             return err
         order = store.get("paypal", order_id)
-        if order is None or order["account_id"] != acct:
+        if not _ours(order, acct):
             return _json_error("Unknown order.", 404)
         try:
             cap = pp.capture(order_id)
@@ -926,7 +998,7 @@ function paypalButtons() {
             current_app.logger.exception("PayPal capture failed")
             return _json_error("Couldn't confirm the payment with PayPal. If you were charged, "
                                "your tokens will appear shortly.", 502)
-        return _purchased(jsonify({"credited": order["tokens"], "balance": tokens.balance(acct),
+        return _purchased(jsonify({"credited": order["tokens"], "balance": tokens.balance(order["account_id"]),
                                    **_paid_words("paypal", order_id)}), order)
 
     def paypal_webhook():
@@ -987,17 +1059,21 @@ function paypalButtons() {
             return err
         if not _inline():
             return _json_error("not found", 404)
+        data = request.get_json(silent=True)
+        pay, by, refused = _buyer(acct, data)
+        if refused:
+            return refused
         try:
-            pack = _pack(request.get_json(silent=True))
+            pack = _pack(data)
             if pack.provider != "stripe":
                 raise PaymentError("That pack isn't sold by card.")
-            intent = st.create_intent(pack, acct, tokens.account_email(acct) or "", app_name)
+            intent = st.create_intent(pack, pay, tokens.account_email(acct) or "", app_name)
         except PaymentError as e:
             return _json_error(e)
         except Exception:
             current_app.logger.exception("Stripe payment intent failed")
             return _json_error("Couldn't reach the card payment service. Please try again.", 502)
-        store.record("stripe", intent["id"], acct, pack, **_source())
+        store.record("stripe", intent["id"], pay, pack, bought_by=by, **_source())
         return jsonify({"id": intent["id"], "client_secret": intent["client_secret"]})
 
     def _intent_complete(intent: dict) -> bool:
@@ -1013,14 +1089,14 @@ function paypalButtons() {
         if err:
             return err
         order = store.get("stripe", intent_id)
-        if order is None or order["account_id"] != acct:
+        if not _ours(order, acct):
             return _json_error("Unknown order.", 404)
         try:
             intent = st.get_intent(intent_id)
             if intent.get("status") == "succeeded":
                 _intent_complete(intent)
                 return _purchased(jsonify({"status": "paid", "credited": order["tokens"],
-                                           "balance": tokens.balance(acct),
+                                           "balance": tokens.balance(order["account_id"]),
                                            **_paid_words("stripe", intent_id)}), order)
         except PaymentError as e:
             current_app.logger.warning("Stripe intent %s: %s", intent_id, e)
@@ -1047,18 +1123,22 @@ function paypalButtons() {
         acct, err = _signed_in()
         if err:
             return err
+        data = request.get_json(silent=True)
+        pay, by, refused = _buyer(acct, data)
+        if refused:
+            return refused
         try:
-            pack = _pack(request.get_json(silent=True))
+            pack = _pack(data)
             if pack.provider != "stripe":
                 raise PaymentError("That pack isn't sold by card.")
-            session = st.create_session(pack, acct, tokens.account_email(acct) or "", app_name,
+            session = st.create_session(pack, pay, tokens.account_email(acct) or "", app_name,
                                         request.url_root)
         except PaymentError as e:
             return _json_error(e)
         except Exception:
             current_app.logger.exception("Stripe checkout failed")
             return _json_error("Couldn't reach the card payment service. Please try again.", 502)
-        store.record("stripe", session["id"], acct, pack, **_source())
+        store.record("stripe", session["id"], pay, pack, bought_by=by, **_source())
         return jsonify({"url": session["url"]})
 
     def stripe_return():
@@ -1066,7 +1146,7 @@ function paypalButtons() {
         # when the page loads. The webhook credits it otherwise (exactly once).
         sid = request.args.get("session_id", "")
         order = store.get("stripe", sid) if sid else None
-        if order and order["account_id"] == current_account_id():
+        if _ours(order, current_account_id()):
             try:
                 _stripe_complete(st.get_session(sid))
             except Exception:

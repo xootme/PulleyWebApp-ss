@@ -120,6 +120,8 @@
     <button data-tab="use">Server use</button>
     <button data-tab="biz">Business settings</button>
     <button data-tab="notices">Notices</button>
+    <button data-tab="groups">Teams</button>
+    <button data-tab="import">Import</button>
   </nav>
   <span id="who"></span>
 </header>
@@ -189,6 +191,22 @@
     <div class="notice" style="margin:0 0 12px">An account notice goes to every open account (not the reviewers'
       test account), ticked for the newsletter or not, once per address. Send yourself a test first.</div>
     <div class="cards" id="notice-cards"></div>
+  </section>
+  <section class="tab" id="tab-groups">
+    <div class="bar"><select id="groups-status" aria-label="Which teams">
+      <option value="pending">Waiting for approval</option><option value="">All</option>
+      <option value="approved">Approved</option><option value="rejected">Rejected</option>
+      <option value="closed">Closed</option></select><span class="count" id="groups-count"></span></div>
+    <div class="notice" style="margin:0 0 12px">Team accounts (0.78.0). The FRC check and the domain match only
+      help you decide: you approve each team. An FRC team gets the starter pool once per team number.</div>
+    <div id="groups"></div>
+  </section>
+  <section class="tab" id="tab-import">
+    <div class="bar"><select id="import-days" aria-label="Days"><option value="7">7 days</option>
+      <option value="30" selected>30 days</option><option value="90">90 days</option></select>
+      <span class="count" id="import-state"></span></div>
+    <div class="notice" style="margin:0 0 12px" id="import-list"></div>
+    <div id="import-table"></div>
   </section>
 </main>
 
@@ -307,10 +325,11 @@ const subsCols = [
   { key: 'created_at', label: 'First subscribed', date: true, cell: r => date(r.created_at) },
   { key: 'last_sign_in', label: 'Last sign-in', date: true, cell: r => date(r.last_sign_in) },
   // where it signed up (0.62.0, cct_common.measure): its surface and AI app, the ?ref= under
-  { key: 'signup', label: 'Signed up from', sort: r => [r.signup_surface, r.signup_client, r.signup_ref].join(' ') || null,
+  { key: 'signup', label: 'Signed up from', sort: r => [r.signup_surface, r.signup_client, r.signup_ref, r.signup_src].join(' ') || null,
     cell: r => { if (!r.signup_surface) return el('span', 'sub', '—');
       const d = el('div'); d.append(el('div', '', r.signup_surface + (r.signup_client ? ` · ${r.signup_client}` : '')));
-      if (r.signup_ref) d.append(el('div', 'sub', `ref ${r.signup_ref}`)); return d; } },
+      if (r.signup_ref) d.append(el('div', 'sub', `ref ${r.signup_ref}`));
+      if (r.signup_src) d.append(el('div', 'sub', `from ${r.signup_src}`)); return d; } },
   { key: 'balance', label: 'Tokens now', num: true, cell: r => {
       const d = el('div'); d.append(el('div', '', String(r.balance)),
                                      el('div', 'sub', `${r.free} free · ${r.purchased} bought`)); return d; } },
@@ -952,7 +971,9 @@ const BIZ_TITLES = { signup_grant: 'Signup grant', tier_prices: 'Prices by tier'
   account_page: 'Account page', newsletter_list_id: 'Newsletter list (Brevo)',
   receipts: 'Receipts', printer_settings: 'Printer settings', share_links: 'Share links',
   bookmarks: 'Bookmarks and notes', my_reports: 'My reports', data_download: 'Download all my data',
-  projects: 'Projects', my_account_button: 'My account button', referrals: 'Referrals' };
+  projects: 'Projects', my_account_button: 'My account button', referrals: 'Referrals',
+  author_questions: 'Ask the author', teams: 'Team accounts', team_starter_pool: 'Team starter pool (FRC)', team_pool_bonus: 'Team pool bonus (FRC)',
+  import_requires_purchase: 'Import only for paying accounts' };
 const dollars = c => '$' + (c / 100).toFixed(c % 100 ? 2 : 0);
 const PROVIDER_NAMES = { paypal: 'PayPal', stripe: 'Stripe' };
 function showValue(key, v) {
@@ -1106,6 +1127,110 @@ loaders.notices = async () => {
     $('#notice-cards').replaceChildren(...d.notices.map(n => noticeCard(n, d.placeholder)));
   } catch (e) { $('#notice-cards').replaceChildren(el('div', 'empty', 'Could not load: ' + e.message)); }
 };
+// ── team accounts (0.78.0, cct_common.teams / team_check) ─────────────────
+const CHECK_WORDS = { found: 'on TBA, active', inactive: 'on TBA, not active', not_found: 'not on TBA',
+  unchecked: 'not checked', company: 'company' };
+function checkCell(g) {
+  const d = el('div'); const c = g.check || {};
+  if (g.kind !== 'frc') { d.append(el('div', '', 'company')); }
+  else {
+    d.append(el('div', c.state === 'found' ? 'msg ok' : 'msg err', CHECK_WORDS[c.state] || 'not checked'));
+    if (c.reason) d.append(el('div', 'sub', c.reason + (c.checked_at ? ` (${date(c.checked_at)})` : '')));
+    const facts = [c.nickname, c.school, [c.city, c.state_prov, c.country].filter(Boolean).join(', '),
+                   c.rookie_year ? `rookie ${c.rookie_year}` : '', (c.years || []).length ? `seasons ${c.years.join(' ')}` : '']
+      .filter(Boolean);
+    if (facts.length) d.append(el('div', 'sub', facts.join(' · ')));
+    for (const [k, w] of [['tba', 'The Blue Alliance'], ['first', 'FIRST']]) {
+      if (g.links && g.links[k]) { const a = el('a', 'sub', w + ' ↗'); a.href = g.links[k]; a.target = '_blank';
+        a.rel = 'noopener noreferrer'; d.append(a, document.createTextNode(' ')); }
+    }
+  }
+  const site = g.domain && g.domain.site;
+  if (site) d.append(el('div', 'sub', 'website ' + site));
+  d.append(el('div', g.domain && g.domain.match ? 'msg ok' : 'sub', domainWords(g.domain)));
+  if (g.starter_given && !g.starter_given.here)
+    d.append(el('div', 'msg err', `starter pool for this number already given ${date(g.starter_given.at)}`));
+  return d;
+}
+function domainWords(dom) {
+  if (!dom || !dom.email_domain) return 'no applicant address';
+  if (dom.match) return `email domain matches (${dom.email_domain}): one-click approve`;
+  if (dom.free_mail) return `free-mail address (${dom.email_domain}): email the team's public contact first`;
+  return `email domain doesn't match (${dom.email_domain}): email the team's public contact first`;
+}
+function groupActions(g) {
+  const d = el('div'); const msg = el('div', 'msg');
+  const run = async (action, body) => {
+    msg.className = 'msg'; msg.textContent = 'Working…';
+    try {
+      const r = await api(`/admin/api/groups/${g.id}/${action}`, { method: 'POST', body: JSON.stringify(body || {}) });
+      msg.className = 'msg ok';
+      msg.textContent = action === 'approve' ? `Approved; starter pool ${r.starter} tokens` +
+        (r.starter_before ? ` (this number's was given ${date(r.starter_before)})` : '') +
+        (r.email_error ? `; the email didn't go: ${r.email_error}` : '') : 'Done.';
+      setTimeout(loaders.groups, 1200);
+    } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
+  };
+  if (g.status === 'pending') {
+    const note = el('input'); note.placeholder = 'Note (a reason is needed to reject)'; note.style.width = '100%';
+    d.append(note, button('Approve', () => run('approve', { note: note.value }), 'primary'),
+             button('Reject', () => run('reject', { note: note.value }), 'danger'));
+    if (g.kind === 'frc') d.append(button('Check again', () => run('recheck')));
+  } else if (g.status === 'approved') {
+    const confirm = el('input'); confirm.placeholder = 'Type CLOSE'; confirm.hidden = true;
+    const go = button('Close now', () => run('close', { confirm: confirm.value }), 'danger'); go.hidden = true;
+    const ask = button('Close…', () => { confirm.hidden = go.hidden = false; ask.hidden = true; });
+    d.append(ask, confirm, go);
+  }
+  if (g.decision_note) d.append(el('div', 'sub', 'note: ' + g.decision_note));
+  d.append(msg);
+  return d;
+}
+const groupsSort = { key: 'applied_at', dir: -1 };
+const groupsCols = [
+  { key: 'applied_at', label: 'Applied', date: true, cell: g => date(g.applied_at) },
+  { key: 'name', label: 'Team', cell: g => { const d = el('div');
+      d.append(el('div', '', (g.kind === 'frc' ? `FRC ${g.team_number} · ` : '') + g.name));
+      d.append(el('div', 'sub', g.kind === 'frc' ? 'FRC team' : 'company' + (g.website ? ' · ' + g.website : '')));
+      return d; } },
+  { key: 'applicant_email', label: 'Applicant', cell: g => { const d = el('div');
+      d.append(el('div', '', g.applicant_email || '(deleted)'));
+      if (g.applied_role) d.append(el('div', 'sub', g.applied_role)); return d; } },
+  { key: 'check', label: 'Check', nosort: true, cell: checkCell },
+  { key: 'status', label: 'Status', cell: g => { const d = el('div'); d.append(el('div', '', g.status));
+      if (g.status !== 'pending') d.append(el('div', 'sub', `${g.members} member${g.members === 1 ? '' : 's'} · ` +
+                                                          `pool ${g.balance}`)); return d; } },
+  { key: 'actions', label: '', nosort: true, cell: groupActions },
+];
+loaders.groups = async () => {
+  try {
+    const st = $('#groups-status').value;
+    const d = await api('/admin/api/groups' + (st ? `?status=${st}` : ''));
+    table($('#groups'), d.groups, groupsCols, groupsSort, $('#groups-count'), 'team');
+  } catch (e) { $('#groups').replaceChildren(el('div', 'empty', 'Could not load: ' + e.message)); }
+};
+$('#groups-status').onchange = () => loaders.groups();
+// ── Import only for paying accounts (0.79.0, D-45) ────────────────────────
+const IMPORT_WORDS = { own_design: 'own saved design', sample: 'a sample', paid: 'paid', no_list: 'no sample list (let through)',
+  blocked_signed_in: 'refused, signed in', blocked_signed_out: 'refused, signed out',
+  'off:off_allowed': 'would be allowed (off)', 'off:off_would_block': 'would be refused (off)' };
+loaders.import = async () => {
+  try {
+    const d = await api('/admin/api/import?days=' + $('#import-days').value);
+    $('#import-state').textContent = (d.on ? 'On' : 'Off: counting only') +
+      ` · refused while signed in, then bought: ${d.refused_then_bought['24h']} within 24 h, ` +
+      `${d.refused_then_bought['7d']} within 7 days (of ${d.refused_then_bought.accounts} accounts)`;
+    const s = d.samples;
+    $('#import-list').textContent = s.source ? `Sample list: ${s.source}` + (s.fetched_at ? `, fetched ${date(s.fetched_at)}` : '') +
+      ` · ${Object.entries(s.apps).map(([a, n]) => `${a} ${n}`).join(', ')}` + (s.error ? ` · last fetch failed: ${s.error}` : '')
+      : 'No sample list could be read: every import is let through (D-45 Q5).' + (s.error ? ` ${s.error}` : '');
+    const rows = Object.entries({ ...d.apps, 'all tools': d.all }).flatMap(([app, c]) =>
+      Object.entries(c).map(([k, n]) => ({ app, what: IMPORT_WORDS[k] || k, n })));
+    table($('#import-table'), rows, [{ key: 'app', label: 'Tool' }, { key: 'what', label: 'Outcome' },
+                                     { key: 'n', label: 'Imports', num: true }], { key: 'app', dir: 1 }, null, 'count');
+  } catch (e) { $('#import-table').replaceChildren(el('div', 'empty', 'Could not load: ' + e.message)); }
+};
+$('#import-days').onchange = () => loaders.import();
 const bizHistoryState = { key: 'changed_at', dir: -1 };
 loaders.biz = async () => {
   try {

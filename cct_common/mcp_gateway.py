@@ -378,13 +378,19 @@ def build_server(gateway: Gateway, *, hosted: bool = False, provider=None, auth=
     return server
 
 
-def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None):
+GEMINI_PATH = "/mcp/gemini/v1"
+
+
+def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None, gemini_snapshot=None,
+                     approval_url=None):
     """The online gateway as an ASGI app: MCP at /mcp (streamable HTTP,
     stateless, so any Cloud Run instance can answer any request), OAuth at
     the site's root (/.well-known/…, /authorize, /token, /register, /revoke)
     and the sign-in callback at /mcp/oauth/callback. The accounts database
     is the apps' own (DATABASE_URL), where the approval page records the
-    person's decision."""
+    person's decision. gemini_snapshot (a cct_common.gemini_tools snapshot,
+    or its file) adds the Gemini app's fixed tools at GEMINI_PATH, signed in
+    the same way; /mcp is the same with or without it."""
     from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
     from .accounts import AccountStore
     from .mcp_oauth import SCOPE, CCTOAuthProvider, OAuthStore, token_route
@@ -392,7 +398,8 @@ def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None):
 
     site = site_url.rstrip("/")
     accounts = AccountStore(TokenStore(database_url))
-    provider = CCTOAuthProvider(accounts, OAuthStore(database_url), site)
+    provider = CCTOAuthProvider(accounts, OAuthStore(database_url), site,          # 0.89.0: a test gateway's
+                                approval_url or os.environ.get("CCT_APPROVAL_URL") or None)   # -test app
     auth = AuthSettings(
         issuer_url=site, resource_server_url=f"{site}/mcp",
         service_documentation_url=f"{site}/agents/",
@@ -413,6 +420,10 @@ def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None):
                                          allowed_origins=[site] + [f"https://{h}" for h in extra])
     app = server.streamable_http_app(stateless_http=True, json_response=True, transport_security=security)
     _post_only(app)
+    gemini_names = []
+    if gemini_snapshot is not None:
+        gemini_names = _mount_gemini(app, gemini_snapshot, Gateway(apps, http=http, local=False), provider,
+                                     site, security)
     # Ours ahead of the SDK's /revoke (still the one the metadata advertises):
     # see CCTOAuthProvider.revoke for why the SDK's can't revoke our tokens.
     from starlette.routing import Route
@@ -422,21 +433,71 @@ def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None):
     app.router.routes.insert(0, token_route(provider))
     app.router.routes.insert(0, Route("/mcp/api/health", _health, methods=["GET"]))
     # What the gateway spends its billed time on (the admin page's Server use tab).
+    from .security_headers import nosniff_asgi          # 0.71.2: on every response, the 401s too
     from .server_use import ServerUseStore, Tracker, _Who, server_use_asgi, service_name, tool_name
     if os.environ.get("CCT_SERVER_USE", "1") == "0":
-        return app
+        return nosniff_asgi(app)
     tracker = Tracker(ServerUseStore(database_url), service_name("mcp"), tool_name("mcp"))
-    return server_use_asgi(app, tracker, _Who(accounts.tokens), tools=list(apps),
-                           methods=[t.name for t in server._tool_manager.list_tools()])
+    return nosniff_asgi(server_use_asgi(app, tracker, _Who(accounts.tokens), tools=list(apps),
+                                        methods=[t.name for t in server._tool_manager.list_tools()]
+                                        + gemini_names))
 
 
-def _post_only(app):
+def _mount_gemini(app, snap, gateway: Gateway, provider, site: str, security) -> list:
+    """The Gemini app's tools (cct_common.gemini_tools) at GEMINI_PATH, in the
+    same ASGI app: its own MCP server and protected-resource metadata, the
+    same OAuth (the routes already there are kept), its lifespan run with the
+    gateway's. The tool names."""
+    from contextlib import asynccontextmanager
+    from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+    from mcp.server.mcpserver import MCPServer
+    from mcp.types import Icon
+    from . import __version__
+    from .gemini_tools import load, register_snapshot
+    from .mcp_oauth import SCOPE
+    if isinstance(snap, (str, os.PathLike)):
+        snap = load(str(snap))
+    auth = AuthSettings(
+        issuer_url=site, resource_server_url=f"{site}{GEMINI_PATH}", service_documentation_url=f"{site}/agents/",
+        client_registration_options=ClientRegistrationOptions(enabled=True, valid_scopes=[SCOPE],
+                                                              default_scopes=[SCOPE]),
+        revocation_options=RevocationOptions(enabled=True), required_scopes=[SCOPE])
+    server = MCPServer(name="cct-gemini", title="CheapCADTools", version=__version__, subscriptions=False,
+                       website_url="https://cheapcadtools.com/ai/",
+                       icons=[Icon(src="https://cheapcadtools.com/assets/img/brand/icon-512.png",
+                                   mime_type="image/png", sizes=["512x512"])],
+                       instructions=snap["instructions"], auth_server_provider=provider, auth=auth)
+
+    def gw() -> Gateway:
+        from mcp.server.auth.middleware.auth_context import get_access_token
+        tok = get_access_token()
+        return gateway.with_token(tok.token if tok else None)
+
+    names = register_snapshot(server, snap, gw)
+    sub = server.streamable_http_app(streamable_http_path=GEMINI_PATH, stateless_http=True, json_response=True,
+                                     transport_security=security)
+    _post_only(sub, GEMINI_PATH)
+    have = {getattr(r, "path", None) for r in app.router.routes}
+    app.router.routes.extend(r for r in sub.router.routes if getattr(r, "path", None) not in have)
+    outer, inner = app.router.lifespan_context, sub.router.lifespan_context
+
+    @asynccontextmanager
+    async def both(a):
+        async with outer(a):
+            async with inner(sub):
+                yield
+
+    app.router.lifespan_context = both
+    return names
+
+
+def _post_only(app, path: str = "/mcp"):
     """/mcp answers only POST: anything else 405, after the token check (an
     unsigned request still gets the 401 that points to sign-in). Stateless,
     a 2025-era GET stream has nothing to carry and would stay open to Cloud
     Run's timeout, billed; the spec lets a server refuse it with 405."""
     from starlette.responses import Response
-    auth = next(r for r in app.router.routes if getattr(r, "path", None) == "/mcp").app
+    auth = next(r for r in app.router.routes if getattr(r, "path", None) == path).app
     inner = auth.app                                  # RequireAuthMiddleware → the MCP transport
 
     async def post_only(scope, receive, send):
@@ -476,7 +537,8 @@ def main(argv=None):
     if not db:
         sys.exit("the hosted gateway needs DATABASE_URL (the apps' accounts database)")
     import uvicorn
-    uvicorn.run(build_hosted_app(apps, db, args.site), host=args.host, port=args.port,
+    gemini = os.environ.get("CCT_GEMINI_TOOLS") or None       # the snapshot file, when the Gemini app is on
+    uvicorn.run(build_hosted_app(apps, db, args.site, gemini_snapshot=gemini), host=args.host, port=args.port,
                 proxy_headers=True, forwarded_allow_ips="*")
 
 

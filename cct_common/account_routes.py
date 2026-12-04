@@ -69,6 +69,7 @@ grants.
 from __future__ import annotations
 
 import html
+import re
 from typing import Optional
 from urllib.parse import quote
 
@@ -213,6 +214,8 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
     from .shared_static import register_shared_static
     register_server_use(app, accounts, tool=app_name)
     register_shared_static(app)            # static/cct/: tokens.js and the other shared page files
+    from .security_headers import register_nosniff
+    register_nosniff(app)                  # 0.71.2: X-Content-Type-Options on every response
     # 0.62.0: the ?ref= cookie and {{ cct_analytics() }} for the app's pages (cct_common.measure)
     from . import measure
     analytics_app = tokens.app or app_name
@@ -260,6 +263,29 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
         r.headers["Referrer-Policy"] = "no-referrer"
         return r
 
+    def _invite_of(nxt: str) -> Optional[str]:
+        """0.80.0 (team Q11): the team invite a sign-in started from, when
+        it goes on to that invite's join page."""
+        m = re.match(r"^/account/team/join/([A-Za-z0-9_-]{6,64})$", nxt or "")
+        return m.group(1) if m else None
+
+    def _with_code(body: str, code: Optional[str]) -> str:
+        """0.80.0 (team Q16, while teams is on): the email's 6-digit code,
+        for when the link can't be used (a school's link filter, another
+        device). Words mine, awaiting the owner's review."""
+        if not code:
+            return body
+        return body + (f"\n\nOr type this code on the page where you asked for the link: {code[:3]} {code[3:]}\n"
+                       "It works once, within 15 minutes.\n")
+
+    def _email_code_form(email: str, nxt: str, note: str = "") -> str:
+        return ("<form method='post' action='/account/sign-in/code'>"
+                f"<input type='hidden' name='email' value='{html.escape(email, quote=True)}'>"
+                f"<input type='hidden' name='next' value='{html.escape(nxt, quote=True)}'>"
+                "<p><label>Or type the 6-digit code from the email<br><input name='code' inputmode='numeric' "
+                "autocomplete='one-time-code' maxlength='7' style='font-size:1.2rem;padding:.4rem;width:8rem'>"
+                f"</label></p>{note}<button type='submit'>Sign in</button></form>")
+
     def _require_account():
         acct = current_account_id()
         if not acct:
@@ -276,16 +302,18 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
             return jsonify({"error": "Enter a valid email address."}), 400
         try:
             nxt = _safe_next(data.get("next"), home_path(tokens.path))
+            code: dict = {}
             token = accounts.create_login_link(email, ip=_client_ip(), ref=data.get("ref"),
                                                source=measure.signup_source(tokens.path, nxt,
-                                                                            accounts.device_source))
+                                                                            accounts.device_source),
+                                               invite=_invite_of(nxt), code_out=code)
         except RateLimited:
             return jsonify({"error": "Too many sign-in emails requested. Try again in an hour.",
                             "code": "RATE_LIMITED"}), 429
         link = f"{request.host_url}account/login?token={token}"
         if nxt != "/":
             link += f"&next={quote(nxt, safe='/')}"
-        ok, err = email_sender(email, subject, body_fn(link))
+        ok, err = email_sender(email, subject, _with_code(body_fn(link), code.get("code")))
         if not ok:
             return jsonify({"error": "Couldn't send the sign-in email. Please try again."}), 502
         # Same answer whether or not the email has an account, so the
@@ -423,21 +451,34 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
             email = normalize_email(request.form.get("email", ""))
         except ValueError:
             return _page(f"Sign in to {app_name}", "<p>Enter a valid email address.</p>", 400)
+        code: dict = {}
         try:
             token = accounts.create_login_link(email, ip=_client_ip(),
                                                source=measure.signup_source(tokens.path, nxt,
-                                                                            accounts.device_source))
+                                                                            accounts.device_source),
+                                               invite=_invite_of(nxt), code_out=code)
         except RateLimited:
             return _page(f"Sign in to {app_name}",
                          "<p>Too many sign-in emails requested. Try again in an hour.</p>", 429)
         link = f"{request.host_url}account/login?token={token}&next={quote(nxt, safe='/')}"
-        ok, _ = email_sender(email, subject, body_fn(link))
+        ok, _ = email_sender(email, subject, _with_code(body_fn(link), code.get("code")))
         if not ok:
             return _page(f"Sign in to {app_name}",
                          "<p>Couldn't send the sign-in email. Please try again.</p>", 502)
         return _page("Check your inbox", (
             f"<p>We sent a sign-in link to {html.escape(email)}. It works once, within 15 "
-            "minutes, and brings you back here. Check your junk folder if it isn't there.</p>"))
+            "minutes, and brings you back here. Check your junk folder if it isn't there.</p>"
+            + (_email_code_form(email, nxt) if code.get("code") else "")))
+
+    def sign_in_code():
+        """0.80.0 (team Q16): the emailed code typed instead of the link."""
+        nxt = _safe_next(request.form.get("next"), home_path(tokens.path))
+        email = request.form.get("email", "")
+        account_id = accounts.redeem_login_code(email, request.form.get("code", ""), ip=_client_ip())
+        if not account_id:
+            return _page("Check your inbox", "<p>That code didn't work. Check it, or use the link in the "
+                         "email. After 5 wrong codes, ask for a new email.</p>" + _email_code_form(email, nxt), 400)
+        return _finish_sign_in(account_id, nxt, method="email")
 
     def _newsletter_on() -> bool:
         from .settings import setting
@@ -643,6 +684,11 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
             with tokens._read() as db:
                 lines = progress_lines(state(db, tokens, acct, since)) if since is not None else []
             extra["rewards"] = {"lines": lines}
+        if setting(tokens.path, "teams") is True:     # 0.77.0: the team pool that pays, for a member
+            from .team_pages import team_summary
+            team = team_summary(tokens, acct, accounts._clock)
+            if team is not None:
+                extra["team"] = team
         if _newsletter_on():                  # 0.36.0: the token dialog's checkbox
             from .newsletter import LABEL_VERSION, LABELS, Newsletter
             extra["newsletter"] = dict(Newsletter(tokens.path, clock=accounts._clock).state(acct),
@@ -687,6 +733,10 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
         data = request.get_json(silent=True) or {}
         if (data.get("confirm_email") or "").strip().lower() != tokens.account_email(acct):
             return jsonify({"error": "Type your account email to confirm."}), 400
+        from .teams import LAST_ADMIN_DELETE, TeamStore       # 0.77.0
+        teams = TeamStore(tokens.path, clock=accounts._clock)
+        if teams.on() and teams.last_admin(acct):
+            return jsonify({"error": LAST_ADMIN_DELETE, "code": "LAST_TEAM_ADMIN"}), 409
         accounts.delete_account(acct)
         request.environ[_SESSION_KEY] = None
         r = jsonify({"ok": True})
@@ -766,7 +816,8 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
             if then and req["state"] in ("approved", "denied"):
                 return redirect(then, code=303)          # the callback finishes it
             again = "Start connecting again in your AI app." if then else "Start sign-in again in the add-in."
-            text = {"approved": "This add-in is already connected.",
+            text = {"approved": "This add-in is already connected. You can close this page and go back to your "
+                                "CAD program.",                     # 0.85.0, the owner's "ok"
                     "denied": "This request was denied.",
                     "expired": f"This code has expired. {again}"}[req["state"]]
             return _device_page(heading, f"<p>{text}</p>", ai=bool(then))
@@ -913,6 +964,8 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
     app.add_url_rule("/account/device", endpoint="account_device_decide",
                      view_func=device_decide, methods=["POST"])
     app.add_url_rule("/account/device/sign-in", view_func=device_sign_in, methods=["POST"])
+    from .e2e_signin import register_e2e_route     # 0.89.0: -test services only, while CCT_E2E_KEY is set
+    register_e2e_route(app, accounts, _client_ip)
     app.add_url_rule("/account/review", view_func=review_page, methods=["GET"])
     app.add_url_rule("/account/review", endpoint="account_review_submit",
                      view_func=review_submit, methods=["POST"])
@@ -920,6 +973,7 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
     app.add_url_rule("/account/review-login", endpoint="account_review_login_submit",
                      view_func=review_login_submit, methods=["POST"])
     app.add_url_rule("/account/sign-in", view_func=sign_in_page, methods=["GET"])
+    app.add_url_rule("/account/sign-in/code", view_func=sign_in_code, methods=["POST"])       # 0.80.0
     app.add_url_rule("/account/sign-in", endpoint="account_sign_in_submit",
                      view_func=sign_in_submit, methods=["POST"])
     app.add_url_rule("/api/account/login-link", view_func=login_link, methods=["POST"])
@@ -935,8 +989,12 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
     app.add_url_rule("/api/account/newsletter", view_func=newsletter_save, methods=["POST"])
     from .account_page import register_account_page
     register_account_page(app, accounts, buy_url=_buy_url, email_sender=email_sender)
+    from .author_questions import register_author_questions
+    register_author_questions(app, accounts, email_sender=email_sender)     # 0.72.0, behind author_questions
     from .projects import register_projects
     register_projects(app, accounts)                   # 0.46.0, behind the projects setting
+    from .team_pages import register_team_pages
+    register_team_pages(app, accounts, email_sender=email_sender)   # 0.77.0, behind the teams setting
     from .share_links import noindex
     noindex(app)                                       # 0.46.1: shared views stay out of search engines
     app.add_url_rule("/account/welcome", view_func=welcome_submit, methods=["POST"])

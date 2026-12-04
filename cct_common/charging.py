@@ -99,7 +99,7 @@ from typing import Optional
 
 from .sqlite_db import SqliteDB
 from .tokens import (
-    FORMAT_TIER, TRANSIENT_KEYS, BudgetReached, InsufficientTokens, design_key,
+    FORMAT_TIER, TRANSIENT_KEYS, BudgetReached, InsufficientTokens, MemberLimitReached, design_key,
 )
 
 DESIGN_TTL_S = 30 * 24 * 3600
@@ -360,6 +360,59 @@ class Charges:
         # per-route charge, the queue-session check and add-in mirroring.
         # Random per process and never sent to a browser.
         self.internal_secret = secrets.token_hex(32)
+        self._team_store = None    # cct_common.teams.TeamStore, made when first needed (0.76.0)
+
+    # ── team pools (0.76.0, cct_common.teams) ─────────────────────────────
+
+    def _teams(self):
+        if not (self.state and self.state.enabled and getattr(self.state, "tokens", None)):
+            return None
+        if self._team_store is None or self._team_store.path != self.state.tokens.path:
+            from .teams import TeamStore
+            self._team_store = TeamStore(self.state.tokens.path, clock=self.state.tokens._clock)
+        return self._team_store
+
+    def _team(self, acct: str) -> tuple:
+        """(the account that pays, the charge's team arguments): the member's
+        team pool while teams is on and they're in an approved team, with
+        {"member_id", "group_id"}; else the account itself and {}."""
+        teams = self._teams()
+        p = teams.payer(acct) if teams and acct else None
+        return (p.account_id, {"member_id": acct, "group_id": p.group_id}) if p else (acct, {})
+
+    def payer(self, acct: str) -> str:
+        """The account whose tokens pay for acct's downloads (its team pool,
+        or itself): what an app's own quote and balance read (agent.py)."""
+        return self._team(acct)[0]
+
+    def _team_quote(self, acct: str, team: dict, q=None, balance: Optional[int] = None) -> dict:
+        """A quote's "team" part for a member: the pool pays, and their limit
+        left today when they have one. With the quote (0.84.0): "refusal",
+        the answer the download would get ({"code", "error"}), so the page
+        says it before downloading instead of offering to buy."""
+        if not team:
+            return {}
+        st = self._teams().limit_status(acct)
+        out = {"pool": True}
+        if st is not None:
+            out.update(limit=st["limit"] + st["bumps"], limit_left=st["left"], resets_at=st["resets_at"])
+        if q is not None and q.cost:
+            from .teams import LIMIT_REACHED, POOL_EMPTY, hours_until
+            if st is not None and q.cost > st["left"]:
+                out["refusal"] = {"code": "TEAM_LIMIT_REACHED", "error": LIMIT_REACHED.format(
+                    limit=st["limit"] + st["bumps"], hours=hours_until(st["resets_at"], self.state.tokens._clock()))}
+            elif balance is not None and q.cost > balance:
+                out["refusal"] = {"code": "TEAM_POOL_EMPTY", "error": POOL_EMPTY}
+        return {"team": out}
+
+    def _team_limit(self, e: MemberLimitReached):
+        """429 for a member past their team's daily limit for them."""
+        from flask import jsonify
+        from .teams import LIMIT_REACHED, hours_until
+        now = self.state.tokens._clock()
+        return jsonify({"error": LIMIT_REACHED.format(limit=e.limit + e.bumps, hours=hours_until(e.resets_at, now)),
+                        "code": "TEAM_LIMIT_REACHED", "limit": e.limit + e.bumps, "used": e.used,
+                        "needed": e.needed, "resets_at": e.resets_at}), 429
 
     def is_internal(self) -> bool:
         from flask import has_request_context, request
@@ -460,11 +513,13 @@ class Charges:
                 did = str(data.get("design_id") or "")
                 if data["fmt"] not in FORMAT_TIER or not self.designs.get(did):
                     return jsonify({"error": "unknown design or format"}), 400
-                q = self.state.tokens.quote(acct, did, data["fmt"])
+                pay, team = self._team(acct)
+                q = self.state.tokens.quote(pay, did, data["fmt"])
+                bal = self.state.tokens.balance(pay)
                 return jsonify({"fmt": q.fmt, "tier": q.tier, "cost": q.cost,
                                 "held_tier": q.held_tier, "unlocked_until": q.unlocked_until,
-                                "balance": self.state.tokens.balance(acct),
-                                "buy_url": self.buy_url, **forever()})
+                                "balance": bal, "buy_url": self.buy_url, **forever(),
+                                **self._team_quote(acct, team, q, bal)})
             params = data.get("params") if isinstance(data.get("params"), dict) else {}
             try:
                 endpoint, _ = app.url_map.bind("localhost").match(
@@ -475,14 +530,16 @@ class Charges:
             fmt = self.formats.get(endpoint)
             if not fmt:
                 return jsonify({"error": "not a charged download"}), 400
+            pay, team = self._team(acct)
             if fmt not in FORMAT_TIER:                     # a free route, listed with no tier: costs nothing
                 return jsonify({"fmt": fmt, "tier": None, "cost": 0, "held_tier": None, "unlocked_until": None,
-                                "balance": self.state.tokens.balance(acct), "buy_url": self.buy_url})
-            q = self.state.tokens.quote(acct, self.design_key_for(params), fmt)
+                                "balance": self.state.tokens.balance(pay), "buy_url": self.buy_url})
+            q = self.state.tokens.quote(pay, self.design_key_for(params), fmt)
+            bal = self.state.tokens.balance(pay)
             return jsonify({"fmt": q.fmt, "tier": q.tier, "cost": q.cost,
                             "held_tier": q.held_tier, "unlocked_until": q.unlocked_until,
-                            "balance": self.state.tokens.balance(acct),
-                            "buy_url": self.buy_url, **forever()})
+                            "balance": bal, "buy_url": self.buy_url, **forever(),
+                            **self._team_quote(acct, team, q, bal)})
 
         app.add_url_rule("/api/design", view_func=register_design, methods=["POST"])
         app.add_url_rule("/api/tokens/quote", view_func=quote, methods=["POST"])
@@ -506,10 +563,13 @@ class Charges:
                 pass                 # never let saving break a download
 
     def keep_delivered(self, quote) -> None:
-        """Keep the design a charge was for (its delivery stood). Never raises."""
-        if quote is None or not getattr(quote, "key", None) or not getattr(quote, "account_id", None):
+        """Keep the design a charge was for (its delivery stood), in the
+        account of whoever downloaded it: a team member's, not their pool's
+        (0.76.0). Never raises."""
+        owner = getattr(quote, "member_id", None) or getattr(quote, "account_id", None)
+        if quote is None or not getattr(quote, "key", None) or not owner:
             return
-        self._keep(quote.account_id, quote.key)
+        self._keep(owner, quote.key)
 
     def _keep(self, account_id: str, key: str) -> None:
         if not self.saving():
@@ -578,15 +638,21 @@ class Charges:
             return None, refusal
         sid, budget = self._session()
         tokens = self.state.tokens
-        quote = tokens.quote(acct, key, fmt)
+        pay, team = self._team(acct)
+        quote = tokens.quote(pay, key, fmt)
         if budget is not None and quote.cost:
             spent = tokens.spent_by_session(sid)
             if spent + quote.cost > budget:
                 return None, self._limit_reached(BudgetReached(budget, spent, quote.cost), sid)
-        balance = tokens.balance(acct)
+        if team and quote.cost:
+            st = self._teams().limit_status(acct)
+            if st is not None and st["used"] + quote.cost > st["limit"] + st["bumps"]:
+                return None, self._team_limit(MemberLimitReached(st["limit"], st["bumps"], st["used"],
+                                                                 quote.cost, st["resets_at"]))
+        balance = tokens.balance(pay)
         if quote.cost > balance:
-            return None, self._short_of_tokens(InsufficientTokens(quote.cost, balance))
-        return (acct, key, fmt, sid, budget, self._source()), None
+            return None, self._short_of_tokens(InsufficientTokens(quote.cost, balance), pool=bool(team))
+        return (acct, key, fmt, sid, budget, self._source(), {"payer": pay, **team}), None
 
     def begin_design(self, design_id: str, fmt: str):
         """begin_async for a whole registered design at one tier (the
@@ -608,8 +674,12 @@ class Charges:
         return design_matches(route_params, design, part2_prefix=self.part2_prefix,
                               aliases=self.aliases, route_only=self.route_only)
 
-    def _short_of_tokens(self, e: InsufficientTokens):
+    def _short_of_tokens(self, e: InsufficientTokens, pool: bool = False):
         from flask import jsonify
+        if pool:        # a team member: only an admin adds to the pool (0.76.0), so no buy link
+            from .teams import POOL_EMPTY
+            return jsonify({"error": POOL_EMPTY, "code": "TEAM_POOL_EMPTY", "needed": e.needed,
+                            "balance": e.balance}), 402
         return jsonify({"error": f"This download needs {e.needed} tokens; you have {e.balance}.",
                         "code": "NOT_ENOUGH_TOKENS", "needed": e.needed,
                         "balance": e.balance, "buy_url": self.buy_url}), 402
@@ -649,9 +719,10 @@ class Charges:
                 request.environ[DOWNLOAD_ENVIRON] = {"account": acct, "key": key}   # a pure STL's header (0.57.0)
                 tokens = self.state.tokens
                 sid, budget = self._session()
+                pay, team = self._team(acct)
                 try:
-                    with tokens.charge(acct, key, fmt, detail=request.path,
-                                       session_id=sid, daily_budget=budget, **self._source()) as quote:
+                    with tokens.charge(pay, key, fmt, detail=request.path,
+                                       session_id=sid, daily_budget=budget, **self._source(), **team) as quote:
                         resp = make_response(view(*args, **kwargs))
                         if resp.status_code >= 400:
                             raise _ExportFailed(resp)
@@ -659,10 +730,12 @@ class Charges:
                     return failed.response          # charge already refunded
                 except BudgetReached as e:
                     return self._limit_reached(e, sid)
+                except MemberLimitReached as e:
+                    return self._team_limit(e)
                 except InsufficientTokens as e:
-                    return self._short_of_tokens(e)
+                    return self._short_of_tokens(e, pool=bool(team))
                 resp.headers["X-CCT-Tokens-Charged"] = str(quote.cost)
-                resp.headers["X-CCT-Tokens-Balance"] = str(tokens.balance(acct))
+                resp.headers["X-CCT-Tokens-Balance"] = str(tokens.balance(pay))
                 return self.deliver(resp, quote)
             return wrapped
         return deco
@@ -710,9 +783,12 @@ class Charges:
         result's link, so the charge stands only once the file is fetched."""
         if context is None:
             return nullcontext()
-        acct, key, fmt, sid, budget, *source = context
-        return self.state.tokens.charge(acct, key, fmt, detail=detail,
-                                        session_id=sid, daily_budget=budget, **(source[0] if source else {}))
+        acct, key, fmt, sid, budget, *rest = context
+        source = rest[0] if rest else {}
+        team = dict(rest[1]) if len(rest) > 1 else {}
+        pay = team.pop("payer", acct)              # a team member's pool (0.76.0), else acct
+        return self.state.tokens.charge(pay, key, fmt, detail=detail,
+                                        session_id=sid, daily_budget=budget, **source, **team)
 
     # ── delivery: a job's charge stands once its file is fetched ──────────
 

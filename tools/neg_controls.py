@@ -392,7 +392,7 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "measure: no gtag script with analytics_tag off": ("cct_common/measure.py",
         '        if not tag_on(path):\n            return ""', '        if False:\n            return ""'),
     "measure: no cct_src cookie with source_capture off": ("cct_common/measure.py",
-        "        if ref and capture_on(path):", "        if ref:"),
+        "        if (ref or src) and capture_on_for_request(path):", "        if (ref or src):"),   # 0.80.0's line
     "measure: the app turns analytics_tag on": ("accounts_setup.py",
         "    state.tokens, state.accounts, state.healthy = tokens, accounts, True\n",
         "    state.tokens, state.accounts, state.healthy = tokens, accounts, True\n"

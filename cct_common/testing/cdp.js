@@ -207,9 +207,14 @@ function forApp({
     fs.writeFileSync(path.join(profile, MARK), mark);
     const [command, ...prefix] = chrome || [CHROME];
     // SwiftShader gives headless Chrome a software WebGL for the 3D preview.
+    // No component updates (0.75.1, the owner's "msi a"): each fresh profile
+    // fetched Chrome's components every few seconds, and on the msi laptop
+    // those downloads went through BITS, which stopped and restarted in the
+    // ~70 s freezes that failed the nights of 11-27 and 12-01.
     const proc = spawn(command, [...prefix, "--headless=new", "--remote-debugging-port=0",
       `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
-      "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "about:blank"], { stdio: "ignore" });
+      "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-component-update",
+      "about:blank"], { stdio: "ignore" });
     chromes.add(proc);
     profiles.set(profile, { proc, mark });
     let closing = false;

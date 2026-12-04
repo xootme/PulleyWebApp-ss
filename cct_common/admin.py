@@ -176,6 +176,8 @@ def register_admin(app, accounts, *, app_name: str = "CheapCADTools", app_versio
     if server_use:
         from .server_use import register_server_use
         register_server_use(app, accounts, tool=default_app)
+    from .security_headers import register_nosniff
+    register_nosniff(app)                  # 0.71.2: X-Content-Type-Options on every response
 
     def _admin() -> Optional[str]:
         """The signed-in admin's email, or None."""
@@ -230,14 +232,14 @@ def register_admin(app, accounts, *, app_name: str = "CheapCADTools", app_versio
         with tokens._read() as db:
             rows = db.execute(
                 f"""SELECT a.id, a.email, a.created_at, {last_sql} AS last_sign_in,
-                       a.signup_ref, a.signup_surface, a.signup_client,
+                       a.signup_ref, a.signup_surface, a.signup_client, a.signup_src,
                        COALESCE((SELECT SUM(l.amount) FROM ledger l WHERE l.account_id = a.id), 0)
                            AS balance,
                        COALESCE((SELECT SUM(l.amount) FROM ledger l WHERE l.account_id = a.id
                                  AND l.amount > 0 AND l.kind IN
                                  ('signup', 'purchase', 'referral', 'promo', 'adjust')), 0)
                            AS lifetime
-                    FROM accounts a""").fetchall()
+                    FROM accounts a WHERE a.email NOT LIKE 'pool:%'""").fetchall()   # team pools: the Groups tab
             uses = db.execute(
                 """SELECT s.account_id, s.ts, s.amount, s.app, s.fmt, s.tier FROM ledger s
                    WHERE s.kind = 'spend'
@@ -259,7 +261,7 @@ def register_admin(app, accounts, *, app_name: str = "CheapCADTools", app_versio
                         "lifetime": int(r["lifetime"]), "last_uses": last.get(r["id"], []),
                         # where it signed up (0.62.0, cct_common.measure; NULL before source_capture)
                         "signup_ref": r["signup_ref"], "signup_surface": r["signup_surface"],
-                        "signup_client": r["signup_client"]})
+                        "signup_client": r["signup_client"], "signup_src": r["signup_src"]})
         from .newsletter import Newsletter
         from .settings import setting
         news = Newsletter(tokens.path).counts()
@@ -688,6 +690,81 @@ def register_admin(app, accounts, *, app_name: str = "CheapCADTools", app_versio
         out = report(ServerUseStore(tokens.path), days, clock())
         out["google"] = (google or google_billable)(days, clock())
         return jsonify(out)
+
+    # ── team accounts (0.78.0, cct_common.teams): the owner approves each team ──
+    def _teams():
+        from .teams import TeamStore
+        return TeamStore(tokens.path, clock=clock)
+
+    def groups_list():
+        _need_admin()
+        status = request.args.get("status") or None
+        return jsonify({"groups": _teams().admin_rows(status if status in ("pending", "approved", "rejected", "closed")
+                                                     else None)})
+
+    def _tell_applicant(g: dict, approved: bool, note: str) -> Optional[str]:
+        """The decision, to the applicant only (team mail goes only to team
+        admins). Words mine, awaiting the owner's review before launch."""
+        from .teams import DECIDED_APPROVED, DECIDED_REJECTED
+        to = tokens.account_email(g["applied_by"]) or ""
+        if "@" not in to:
+            return "no address"
+        words = DECIDED_APPROVED if approved else DECIDED_REJECTED
+        text = words["body"].format(name=g["name"], note=(f"\n\n{note}" if note else ""),
+                                    url=request.host_url.rstrip("/") + "/account/team")
+        try:
+            ok, err = email_sender(to, words["subject"].format(name=g["name"]), text)
+        except Exception as e:                     # the decision stands; the email is only news
+            ok, err = False, str(e)
+        return None if ok else (err or "not sent")
+
+    def group_decide(group_id: str, action: str):
+        admin = _need_admin()
+        _need_same_origin()
+        from .teams import TeamError
+        body = request.get_json(silent=True) or {}
+        note = str(body.get("note") or "").strip()[:500]
+        t = _teams()
+        g = t.group(group_id)
+        if g is None:
+            return jsonify({"error": "No such team."}), 404
+        try:
+            if action == "approve":
+                got = t.approve(group_id, by=admin, note=note or None)
+                out = {"starter": got["starter"], "starter_before": got["starter_before"],
+                       "email_error": _tell_applicant(g, True, note)}
+            elif action == "reject":
+                if not note:
+                    return jsonify({"error": "Say why, for the applicant."}), 400
+                t.reject(group_id, by=admin, note=note)
+                out = {"email_error": _tell_applicant(g, False, note)}
+            elif action == "close":
+                if body.get("confirm") != "CLOSE":
+                    return jsonify({"error": "Type CLOSE to confirm."}), 400
+                out = {"tokens_ended": t.close(group_id, by=admin)}
+            elif action == "recheck":
+                out = {"check": t.run_check(group_id)}
+            else:
+                return jsonify({"error": "Unknown action."}), 400
+        except TeamError as e:
+            return jsonify({"error": str(e), "code": e.code}), 409
+        app.logger.info("admin %s: team %s %s", admin, group_id, action)
+        return jsonify({"ok": True, **out})
+
+    # ── Import only for paying accounts (0.79.0, D-45) ──
+    def import_report():
+        _need_admin()
+        from .import_gate import ImportGate
+        days = max(1, min(int(request.args.get("days", 30) or 30), 3660))
+        now = clock()
+        out = ImportGate(tokens.path, clock=clock).report(now - days * 86400, now + 1)
+        from .settings import setting
+        return jsonify({**out, "days": days, "on": setting(tokens.path, "import_requires_purchase") is True})
+
+    app.add_url_rule("/admin/api/import", view_func=import_report, methods=["GET"])
+    app.add_url_rule("/admin/api/groups", view_func=groups_list, methods=["GET"])
+    app.add_url_rule("/admin/api/groups/<group_id>/<any(approve, reject, close, recheck):action>",
+                     view_func=group_decide, methods=["POST"])
 
     app.add_url_rule("/admin", view_func=admin_page, methods=["GET"])
     app.add_url_rule("/admin/", endpoint="admin_page_slash", view_func=admin_page, methods=["GET"])
