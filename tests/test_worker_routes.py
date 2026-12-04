@@ -34,6 +34,13 @@ ROUTES = [   # path -> (the service, the path it gets) or a 301's Location
     ('/tools/printed-bearings/', ('printedbearing', '/')),
     ('/tools/printed-bearings/api/v1/describe?x=1', ('printedbearing', '/api/v1/describe?x=1')),
     ('/tools/printed-bearings/static/app.js', ('printedbearing', '/static/app.js')),
+    ('/tools/ebox', 'https://cheapcadtools.com/tools/ebox/'),
+    ('/tools/ebox?invite=x', 'https://cheapcadtools.com/tools/ebox/?invite=x'),
+    ('/tools/ebox/', ('ebox-test', '/')),
+    ('/tools/ebox/api/health', ('ebox-test', '/api/health')),
+    ('/tools/ebox/static/app.js?v=2', ('ebox-test', '/static/app.js?v=2')),
+    ('/tools/eboxes/', None),                      # a near miss of the slug
+    ('/tools/pcb-importer/', None),                # phase 2: a placeholder until pcbimporter-test is deployed
     ('/tools/gear-belt-chain', 'https://cheapcadtools.com/tools/gear-belt-chain/'),
     ('/tools/gear-belt-chain/', ('gearbeltchain', '/')),
     ('/tools/planetary-gears/api/health', ('planetarygear', '/api/health')),

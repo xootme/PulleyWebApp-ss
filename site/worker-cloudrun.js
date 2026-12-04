@@ -19,6 +19,13 @@ const GEARBELTCHAIN = 'https://gearbeltchain-925396938485.us-central1.run.app';
 // Printed Bearing Designer (PrintedBearingWebApp): relative URLs too, wholly under
 // /tools/printed-bearings/ (its ADR-008, the owner's launch 2026-11-16).
 const PRINTEDBEARINGS = 'https://printedbearing-925396938485.us-central1.run.app';
+// E-Box Designer's invite-only private test (the owner's "private test go", 2026-12-03): relative
+// URLs, wholly under /tools/ebox/. Cloudflare Access (policy "E-Box testers", one-time PIN) guards
+// the path, so only invited testers reach ebox-test.
+const EBOX_TEST = 'https://ebox-test-925396938485.us-central1.run.app';
+// PCB Importer's online library, phase 2 of that test: /tools/pcb-importer/* -> pcbimporter-test
+// (not deployed yet). Uncomment its rows in fetch() below once it is.
+// const PCBIMPORTER_TEST = 'https://pcbimporter-test-925396938485.us-central1.run.app';
 // The hosted MCP gateway (Documents\CCT_MCP_Gateway): MCP at /mcp and its OAuth
 // at the site's root, so AI apps can connect with cheapcadtools.com alone.
 const MCP = 'https://mcp-925396938485.us-central1.run.app';
@@ -81,6 +88,18 @@ export default {
     if (path.startsWith('/tools/printed-bearings/')) {
       return toApp(request, env, PRINTEDBEARINGS, path.slice('/tools/printed-bearings'.length), url);
     }
+    if (path === '/tools/ebox') {
+      return Response.redirect(`${url.origin}/tools/ebox/${url.search}`, 301);
+    }
+    if (path.startsWith('/tools/ebox/')) {
+      return toApp(request, env, EBOX_TEST, path.slice('/tools/ebox'.length), url);
+    }
+    // if (path === '/tools/pcb-importer') {
+    //   return Response.redirect(`${url.origin}/tools/pcb-importer/${url.search}`, 301);
+    // }
+    // if (path.startsWith('/tools/pcb-importer/')) {
+    //   return toApp(request, env, PCBIMPORTER_TEST, path.slice('/tools/pcb-importer'.length), url);
+    // }
     if (path.startsWith('/tools/pulleys')) {
       return toApp(request, env, PULLEYS, path.slice('/tools/pulleys'.length) || '/', url);
     }

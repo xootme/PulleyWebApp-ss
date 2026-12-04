@@ -408,6 +408,13 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "worker: a bare slug gets its trailing slash": ("site/worker-cloudrun.js",
         "      return Response.redirect(`${url.origin}/tools/printed-bearings/${url.search}`, 301);",
         "      return fetch(request);"),
+    # E-Box's invite-only private test (the owner's "private test go", 2026-12-03)
+    "worker: e-box goes to ebox-test": ("site/worker-cloudrun.js",
+        "      return toApp(request, env, EBOX_TEST, path.slice('/tools/ebox'.length), url);",
+        "      return toApp(request, env, EBOX_TEST, path, url);"),
+    "worker: e-box's bare slug gets its trailing slash": ("site/worker-cloudrun.js",
+        "      return Response.redirect(`${url.origin}/tools/ebox/${url.search}`, 301);",
+        "      return Response.redirect(`${url.origin}/tools/ebox/`, 301);"),
     # past Cloud Run's 32 MiB cap (cct_common 0.59.0; Worm's 47.7 MiB zip, 2026-11-06)
     "streaming: a large response goes out in pieces": (AP,
         "_stream_large = stream_large_responses(app)", "_stream_large = stream_large_responses(Flask(__name__))"),
