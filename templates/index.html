@@ -120,10 +120,11 @@
         </span>
       </div>
       <div class="hub-body open" id="spline{{ n }}-body">
-        <!-- DIN 471 rings on the shaft; each face's counterbore is optional
+        <!-- DIN 471 rings on the shaft, both off by default as in the connector (the owner's
+             "ring default off", 2026-12-04); each face's counterbore is optional
              (without one the washer and ring sit on the face) -->
         <label for="spline{{ n }}_ring_top" class="spline-check">
-          <input type="checkbox" id="spline{{ n }}_ring_top" checked onchange="onBoreShapeChange({{ n }})">
+          <input type="checkbox" id="spline{{ n }}_ring_top" onchange="onBoreShapeChange({{ n }})">
           Retaining ring, top face
         </label>
         <label for="spline{{ n }}_cb_top" class="spline-check spline-sub">
@@ -4631,7 +4632,8 @@ function boreFromLink(p, n, pre) {
     if (p.has(`${pre}spline_ring_top`) || p.has(`${pre}spline_ring_bottom`)) {
       for (const f of ['top', 'bottom'])
         document.getElementById(`spline${n}_ring_${f}`).checked = _linkOn(p.get(`${pre}spline_ring_${f}`));
-    } else _oldRing(n, p.get(`${pre}spline_ring`));
+    } else _oldRing(n, p.get(`${pre}spline_ring`) ?? 'none');   // no ring key at all: no ring, as the server
+                                                                // and the connector read it (the owner's "ring default off", 2026-12-04)
     for (const f of ['top', 'bottom'])      // a link from before the choice had counterbores
       document.getElementById(`spline${n}_cb_${f}`).checked = !p.has(`${pre}spline_cb_${f}`) || _linkOn(p.get(`${pre}spline_cb_${f}`));
   } else if (p.has(`${pre}hub_flat_depth`)) {

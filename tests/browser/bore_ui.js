@@ -105,7 +105,12 @@ async function main() {
 
   // ── straight-sided splines ──
   await setSel('#bore1_shape', 'spline');
-  const presets = await js("[...document.querySelectorAll('#spline1_preset option')].map(o => o.value)");
+  // a spline or hex bore's top ring starts off, as in the connector (the owner's "ring default off",
+  // 2026-12-04); ticked here for the ring checks below
+  check('the top ring starts off', !(await js("document.getElementById('spline1_ring_top').checked"))
+    && !(await js("document.getElementById('spline1_ring_bottom').checked")));
+  await js("document.getElementById('spline1_ring_top').click()");
+  const presets =await js("[...document.querySelectorAll('#spline1_preset option')].map(o => o.value)");
   check('ISO 14 presets: Custom, 15 light and 20 medium', presets.length === 36 && presets.includes('6,23,26,6'), presets.length);
   await setSel('#spline1_preset', '8,32,38,6');
   await settle();
@@ -152,7 +157,7 @@ async function main() {
 
   // ── the retaining ring and washer; Retention ──
   p = await params();
-  check('the ring on the top face by default, no washer', p.spline_ring_top === '1' && p.spline_ring_bottom === '0'
+  check('the ring on the top face once ticked, no washer',p.spline_ring_top === '1' && p.spline_ring_bottom === '0'
     && !('spline_washer' in p), p);
   check('…named, with its counterbore', (await text('#spline1_ring_info')).includes('DIN 471')
     && (await text('#spline1_ring_info')).includes('counterbore'),
@@ -251,7 +256,7 @@ async function main() {
   await settle();
   p = await params();
   check('Pulley 2: its own spline, prefixed', p.p2_bore_shape === 'spline' && p.p2_spline_type === 'straight'
-    && p.p2_spline_ring_top === '1' && (await val('#p2_bore')) === '23.0105', [p, await val('#p2_bore')]);
+    && p.p2_spline_ring_top === '0' && (await val('#p2_bore')) === '23.0105', [p, await val('#p2_bore')]);   // its ring starts off too
   check('Pulley 2: its own sample shaft', (await js('_dlParts(true).map(x => x.id)')).includes('sh2'));
 
   // ── Auto-fix: a spline the part can't hold (bug report 2026-09-29) ──
@@ -283,6 +288,7 @@ async function main() {
   await load(BASE + '/?family=HTD&pitch=5M&teeth=40&bore=8');
   await js("(() => { const d = document.getElementById('dual_enable'); if (d.checked) d.click(); const f = document.getElementById('feature_build'); if (f.checked) f.click(); })()");
   await setSel('#bore1_shape', 'spline');
+  await js("document.getElementById('spline1_ring_top').click()");        // off by default: the ring checks below
   await setSel('#spline1_type', 'hex');
   check('Hex bar shows its fields', await shown('#spline1_hex') && !(await shown('#spline1_straight')) && !(await shown('#spline1_involute')));
   const hexOpts = await js("[...document.querySelectorAll('#spline1_hex_preset option')].map(o => o.value)");
