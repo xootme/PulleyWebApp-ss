@@ -5824,9 +5824,7 @@ async function startAsyncDownload(type) {
   addFlangeParams(2, 'p2_', 2);
 
   const endpoint = {
-    'all-step': '/api/download/all-step-async',
-    'all-dxf': '/api/download/all-dxf-async',
-    'all-svg': '/api/download/all-svg-async',
+    'all-step': '/api/download/all-step-async',     // DXF and SVG download at once (/download/all-dxf ...)
   }[type];
 
   if (!endpoint) {

@@ -425,6 +425,12 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "_oldRing(n, p.get(`${pre}spline_ring`) ?? 'none');",
         "_oldRing(n, p.get(`${pre}spline_ring`));",
         {"catcher": "tests/test_ring_default.py::test_a_link_without_a_ring_opens_with_none"}),
+    # the page names only the app's routes (crawlers fetched the async map's ghosts, 2026-12-05)
+    "page: every route it names is the app's": ("templates/index.html",
+        "    'all-step': '/api/download/all-step-async',     // DXF and SVG download at once",
+        "    'all-dxf': '/api/download/all-dxf-async',\n"
+        "    'all-step': '/api/download/all-step-async',     // DXF and SVG download at once",
+        {"catcher": "tests/test_page_routes.py::test_every_route_the_page_names_is_the_apps"}),
     # past Cloud Run's 32 MiB cap (cct_common 0.59.0; Worm's 47.7 MiB zip, 2026-11-06)
     "streaming: a large response goes out in pieces": (AP,
         "_stream_large = stream_large_responses(app)", "_stream_large = stream_large_responses(Flask(__name__))"),
