@@ -58,11 +58,36 @@ _PG_WRITE_LOCK = 0x4343545F4442   # arbitrary constant key: "CCT_DB"
 # that can wait until the database is awake anyway (0.86.0: server_use; Neon
 # sleeps after 5 quiet minutes, and any query wakes it).
 _LAST_USED: dict = {}
+AWAKE_S = 240                   # "awake anyway": used this recently (Neon's 5 minutes, less a margin)
+_UNMARKED = threading.local()
 
 
 def last_used(path) -> float:
     """time.monotonic() of this process's last read or write of `path`; 0 if never."""
     return _LAST_USED.get(str(path), 0.0)
+
+
+def awake(path, within: float = AWAKE_S) -> bool:
+    """Whether this process used `path` in the last `within` seconds, so
+    another query now won't be what wakes it (0.92.0)."""
+    return time.monotonic() - last_used(path) < within
+
+
+@contextmanager
+def unmarked() -> Iterator:
+    """Reads and writes on this thread inside it don't count as using the
+    database (last_used): background sweeps that ride along (0.92.0), which
+    would otherwise keep a database they only follow awake for ever."""
+    _UNMARKED.depth = getattr(_UNMARKED, "depth", 0) + 1
+    try:
+        yield
+    finally:
+        _UNMARKED.depth -= 1
+
+
+def _mark(path) -> None:
+    if not getattr(_UNMARKED, "depth", 0):
+        _LAST_USED[path] = time.monotonic()
 
 
 # Postgres schema setup at the first use (0.87.0). _PENDING: URL -> stores
@@ -160,6 +185,11 @@ def _in_transaction():
     return pq.TransactionStatus.INTRANS
 
 
+# 0.92.0 (the owner's "neon fixes rec"): no connection is kept open for its
+# own sake. min_size 0, and a connection idle for POOL_IDLE_S is closed, so a
+# quiet process holds none and Neon can suspend.
+POOL_IDLE_S = 60
+
 # One pool per (process, URL). gunicorn's preload_app imports the app — and
 # so opens the pool — in the master, then forks the workers: a pool the
 # child inherited shares its sockets with every other worker, and its
@@ -177,8 +207,8 @@ def _pool(url: str):
         pool = _POOLS.get(key)
         if pool is None:
             pool = ConnectionPool(
-                url, min_size=1, max_size=int(os.environ.get("CCT_DB_POOL_MAX", "8")),
-                max_idle=300, open=True,
+                url, min_size=0, max_size=int(os.environ.get("CCT_DB_POOL_MAX", "8")),
+                max_idle=POOL_IDLE_S, open=True,
                 # Checked (a round trip) before each use: a hosted database
                 # closes idle connections and suspends when quiet (Neon, after
                 # 5 minutes), so a pooled connection may be dead by the time
@@ -304,7 +334,7 @@ class SqliteDB:
 
     @contextmanager
     def _read(self) -> Iterator:
-        _LAST_USED[self.path] = time.monotonic()
+        _mark(self.path)
         if self.is_postgres:
             self._schema_ready()
             with _pool(self.path).connection() as conn:
@@ -318,7 +348,7 @@ class SqliteDB:
 
     @contextmanager
     def _write(self) -> Iterator:
-        _LAST_USED[self.path] = time.monotonic()
+        _mark(self.path)
         if self.is_postgres:
             self._schema_ready()
             with self._pg_write() as db:

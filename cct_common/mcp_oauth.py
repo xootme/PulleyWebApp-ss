@@ -22,7 +22,13 @@ Built on the add-ins' device sign-in (cct_common.accounts), not beside it:
 So an AI connection is a device session like any add-in's: charged the same
 way, under its daily limit, listed and revocable at /account/devices. No
 refresh tokens: a device session lasts a year; after that the app signs in
-again. The gateway checks a token with AccountStore.session_info().
+again. The gateway checks a token with AccountStore.session_lookup() and
+remembers the answer, found or not, for TOKEN_CACHE_S per process (0.92.0,
+the owner's "neon fixes rec, ttl 5 min"): within it a tool call reads no
+database, and a token's last_used_at is written at most every TOUCH_EVERY_S.
+A token revoked here (/revoke, a refresh) is forgotten at once by the
+instance that served it; another instance may still take it until its own
+entry runs out, at most TOKEN_CACHE_S (the owner accepted that).
 
 Both this and the accounts store must use the same database (DATABASE_URL):
 the gateway runs as its own service, the approval page in the apps.
@@ -41,6 +47,10 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsp
 from .account_routes import MCP_CALLBACK_PATH
 from .accounts import SESSION_TTL_S, AccountStore, _hash
 from .sqlite_db import SqliteDB
+
+TOKEN_CACHE_S = 300             # 0.92.0: the owner's "ttl 5 min"
+TOUCH_EVERY_S = 3600            # a cached token's last_used_at, at most hourly
+TOKEN_CACHE_MAX = 10000         # entries per process; past it the expired go, then all
 
 SCOPE = "cct"
 CODE_TTL_S = 5 * 60          # an authorization code must be exchanged within this
@@ -171,8 +181,9 @@ class _Refresh:
     session hasn't been revoked: disconnecting the AI app on the account
     page, signing out everywhere or closing the account ends it too."""
 
-    def __init__(self, store: "OAuthStore", accounts: AccountStore):
+    def __init__(self, store: "OAuthStore", accounts: AccountStore, forget=None):
         self.store, self.accounts = store, accounts
+        self.forget = forget or (lambda session_id: None)    # the gateway's cache (0.92.0)
 
     def issue(self, client_id: str, access_token: str, scopes: list) -> str:
         info = self.accounts.session_info(access_token)
@@ -213,6 +224,7 @@ class _Refresh:
         new_id, now = self.accounts.session_id(new), self.store.clock()
         with self.accounts._write() as db:
             db.execute("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", (now, r["session_id"]))
+        self.forget(r["session_id"])
         with self.store._write() as db:
             db.execute("UPDATE mcp_refresh_tokens SET session_id = ?, expires_at = ? WHERE token_hash = ?",
                        (new_id, now + REFRESH_TTL_S, _hash(token)))
@@ -230,6 +242,7 @@ class _Refresh:
             with self.accounts._write() as db:
                 db.execute("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
                            (now, r["session_id"]))
+            self.forget(r["session_id"])
 
     def revoke_for_session(self, access_token: str) -> None:
         sid = self.accounts.session_id(access_token)
@@ -251,6 +264,26 @@ class CCTOAuthProvider:
         # Where the approval page is: the site, unless a test gateway names its
         # -test app (0.89.0, CCT_APPROVAL_URL; the callback stays the gateway's own).
         self.approval = (approval_url or site_url).rstrip("/")
+        # token hash -> (until, AccessToken or None, session id): see TOKEN_CACHE_S.
+        self._tokens: dict = {}
+
+    def _refresh(self) -> "_Refresh":
+        return _Refresh(self.store, self.accounts, forget=self._forget_session)
+
+    def _remember(self, key: str, until: float, value, session_id) -> None:
+        if len(self._tokens) >= TOKEN_CACHE_MAX:
+            now = self.accounts._clock()
+            for k, v in list(self._tokens.items()):
+                if v[0] <= now:
+                    self._tokens.pop(k, None)
+            if len(self._tokens) >= TOKEN_CACHE_MAX:
+                self._tokens.clear()
+        self._tokens[key] = (until, value, session_id)
+
+    def _forget_session(self, session_id) -> None:
+        for k, v in list(self._tokens.items()):
+            if v[2] == session_id:
+                self._tokens.pop(k, None)
 
     # ── clients (RFC 7591 dynamic registration) ──────────────────────────
     async def get_client(self, client_id: str):
@@ -316,10 +349,12 @@ class CCTOAuthProvider:
             return JSONResponse({"error": "invalid_request", "error_description": "token is required"},
                                 400, headers={"Cache-Control": "no-store"})
         info = self.accounts.session_info(token)
-        refresh = _Refresh(self.store, self.accounts)
+        refresh = self._refresh()
         if info and info["kind"] == "device":
             refresh.revoke_for_session(token)            # 0.73.0: its refresh token goes too
             self.accounts.revoke_session(token)
+            self._tokens.pop(_hash(token), None)         # 0.92.0: not taken here again
+            self._forget_session(info["id"])
         else:
             refresh.revoke(token)                        # a refresh token: it and its session (0.73.0)
         return Response(status_code=200, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
@@ -343,7 +378,7 @@ class CCTOAuthProvider:
         status, token = self.accounts.poll_device(device_code) if device_code else ("invalid", None)
         if status != "approved" or not token:
             raise TokenError(error="invalid_grant", error_description="This authorization code is no longer valid.")
-        refresh = (_Refresh(self.store, self.accounts).issue(client.client_id, token, authorization_code.scopes)
+        refresh = (self._refresh().issue(client.client_id, token, authorization_code.scopes)
                    if "refresh_token" in (client.grant_types or []) else None)   # only a client that asked
         return OAuthToken(access_token=token, expires_in=SESSION_TTL_S["device"],
                           scope=" ".join(authorization_code.scopes), refresh_token=refresh)
@@ -351,7 +386,7 @@ class CCTOAuthProvider:
     # ── refresh tokens (0.73.0): never rotated, as Google's Connected Apps ask ──
     async def load_refresh_token(self, client, refresh_token: str):
         from mcp.server.auth.provider import RefreshToken
-        r = _Refresh(self.store, self.accounts).row(refresh_token, client.client_id)
+        r = self._refresh().row(refresh_token, client.client_id)
         if r is None:
             return None
         return RefreshToken(token=refresh_token, client_id=r["client_id"], scopes=r["scopes"].split(),
@@ -360,7 +395,7 @@ class CCTOAuthProvider:
     async def exchange_refresh_token(self, client, refresh_token, scopes):
         from mcp.server.auth.provider import TokenError
         from mcp.shared.auth import OAuthToken
-        token = _Refresh(self.store, self.accounts).renew(refresh_token.token, client.client_id)
+        token = self._refresh().renew(refresh_token.token, client.client_id)
         if token is None:
             raise TokenError(error="invalid_grant", error_description="This refresh token is no longer valid.")
         return OAuthToken(access_token=token, expires_in=SESSION_TTL_S["device"], scope=" ".join(scopes),
@@ -368,21 +403,30 @@ class CCTOAuthProvider:
 
     # ── the gateway checks every call's token here ───────────────────────
     async def load_access_token(self, token: str):
+        """Remembered for TOKEN_CACHE_S, found or not (0.92.0; see the module docstring)."""
         from mcp.server.auth.provider import AccessToken
-        info = self.accounts.session_info(token)
+        key, now = _hash(token), self.accounts._clock()
+        hit = self._tokens.get(key)
+        if hit is not None and hit[0] > now:
+            return hit[1]
+        info = self.accounts.session_lookup(token, touch_every=TOUCH_EVERY_S)
         if not info or info["kind"] != "device":
+            self._remember(key, now + TOKEN_CACHE_S, None, None)
             return None
-        return AccessToken(token=token, client_id=info.get("label") or "cct", scopes=[SCOPE],
-                           subject=info["account_id"])
+        value = AccessToken(token=token, client_id=info.get("label") or "cct", scopes=[SCOPE],
+                            subject=info["account_id"])
+        self._remember(key, min(now + TOKEN_CACHE_S, info["expires_at"]), value, info["id"])
+        return value
 
     async def revoke_token(self, token) -> None:
         from mcp.server.auth.provider import RefreshToken
-        refresh = _Refresh(self.store, self.accounts)
+        refresh = self._refresh()
         if isinstance(token, RefreshToken):
             refresh.revoke(token.token)                  # and the session it stands for
             return
         refresh.revoke_for_session(token.token)          # an access token: its refresh token goes too
         self.accounts.revoke_session(token.token)
+        self._tokens.pop(_hash(token.token), None)       # 0.92.0
 
 
 # ── /token: either way of sending the secret (0.56.7) ────────────────────

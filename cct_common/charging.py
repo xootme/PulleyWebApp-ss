@@ -451,18 +451,11 @@ class Charges:
         self.saved = register_saved_designs(app, self)
 
         # Job charges whose file was never fetched go back — checked at most
-        # once a minute, from whatever request comes along.
-        last_sweep = [0.0]
-
-        @app.before_request
-        def _sweep_undelivered():
-            now = time.time()
-            if now - last_sweep[0] >= 60:
-                last_sweep[0] = now
-                try:
-                    self.sweep_undelivered(now=now)
-                except Exception:
-                    pass             # never let the sweep break a request
+        # once a minute, riding along with a request that uses the database
+        # anyway (0.92.0, see ride_along).
+        from . import ride_along
+        ride_along.sweep(app, state.tokens.path, lambda: self.sweep_undelivered(now=time.time()),
+                         every=60, clock=time.time)
 
         from flask import jsonify, request
         from .account_routes import current_account_id

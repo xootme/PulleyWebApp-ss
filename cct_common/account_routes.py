@@ -1004,11 +1004,14 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
                          opt_in_on=_newsletter_on)
     app.add_url_rule("/api/account/printer", view_func=printer_save, methods=["POST"])
 
-    @app.before_request
     def _newsletter_drain():
-        # Every app's waiting newsletter jobs, from the one process with the key (0.41.0).
+        # Every app's waiting newsletter jobs, from the one process with the key
+        # (0.41.0), riding along with a request that uses the database (0.92.0).
         from .newsletter_sync import maybe_kick
         maybe_kick(tokens.path)
+
+    from . import ride_along
+    ride_along.sweep(app, tokens.path, _newsletter_drain, every=0)   # maybe_kick keeps its own pace
 
     from .oauth import register_oauth_routes
     app.extensions[_EXT_KEY]["oauth_providers"] = register_oauth_routes(

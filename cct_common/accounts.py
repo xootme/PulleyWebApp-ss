@@ -565,6 +565,27 @@ class AccountStore(SqliteDB):
             db.execute("UPDATE sessions SET last_used_at = ? WHERE id = ?", (now, row["id"]))
         return {k: row[k] for k in ("id", "account_id", "kind", "label", "daily_budget", "surface", "client")}
 
+    def session_lookup(self, token: Optional[str], *, touch_every: float) -> Optional[dict]:
+        """session_info for a caller that remembers the answer (the MCP
+        gateway, 0.92.0): one read, plus expires_at; last_used_at is written
+        only once it is touch_every seconds old, so a busy token writes at
+        most that often."""
+        if not token:
+            return None
+        now = self._clock()
+        with self._read() as db:
+            row = db.execute(
+                """SELECT id, account_id, kind, label, daily_budget, expires_at, revoked_at, surface, client,
+                          last_used_at FROM sessions WHERE token_hash = ?""", (_hash(token),)).fetchone()
+        if not row or row["revoked_at"] is not None or row["expires_at"] < now:
+            return None
+        if row["last_used_at"] is None or row["last_used_at"] < now - touch_every:
+            with self._write() as db:
+                db.execute("UPDATE sessions SET last_used_at = ? WHERE id = ? "
+                           "AND (last_used_at IS NULL OR last_used_at < ?)", (now, row["id"], now - touch_every))
+        return {k: row[k] for k in ("id", "account_id", "kind", "label", "daily_budget", "surface", "client",
+                                    "expires_at")}
+
     def session_account(self, token: Optional[str]) -> Optional[str]:
         """Account id for a live session token, else None."""
         info = self.session_info(token)
@@ -690,6 +711,14 @@ class AccountStore(SqliteDB):
             ServerUseStore(self.tokens.path, clock=self._clock).compact()
         except Exception:
             pass                        # tomorrow's run rolls them up instead
+        # D-45's sample list (0.91.0): fetched here, where an app uses the gate, never in an import.
+        from . import import_gate
+        if import_gate.registered():
+            try:
+                s = import_gate.ImportGate(self.tokens.path, clock=self._clock).refresh()
+                done["sample_list"] = s["source"] or f"none: {s['error']}"[:200]
+            except Exception as e:
+                done["sample_list"] = f"failed: {e}"[:200]          # tomorrow's run tries again
         return done
 
     def _remind(self, a, kind, deadline, tokens, notify, now) -> bool:

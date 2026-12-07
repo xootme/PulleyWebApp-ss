@@ -62,7 +62,7 @@ from . import forksafe, sqlite_db
 from .sqlite_db import SqliteDB
 
 FLUSH_S = 60
-RIDE_S = 240                    # 0.86.0: write only if the database served this process this recently
+RIDE_S = sqlite_db.AWAKE_S      # 0.86.0: write only if the database served this process this recently
 HOLD_S = 6 * 3600               # ...but never hold counts longer than this
 _CHUNK = 80                     # rows per statement (11 values each; SQLite's oldest limit is 999)
 CACHE_S = 600                   # how long a session's / account's category is remembered

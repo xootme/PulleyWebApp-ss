@@ -204,6 +204,7 @@
   <section class="tab" id="tab-import">
     <div class="bar"><select id="import-days" aria-label="Days"><option value="7">7 days</option>
       <option value="30" selected>30 days</option><option value="90">90 days</option></select>
+      <button id="import-refresh">Refresh list</button>
       <span class="count" id="import-state"></span></div>
     <div class="notice" style="margin:0 0 12px" id="import-list"></div>
     <div id="import-table"></div>
@@ -1213,7 +1214,8 @@ $('#groups-status').onchange = () => loaders.groups();
 // ── Import only for paying accounts (0.79.0, D-45) ────────────────────────
 const IMPORT_WORDS = { own_design: 'own saved design', sample: 'a sample', paid: 'paid', no_list: 'no sample list (let through)',
   blocked_signed_in: 'refused, signed in', blocked_signed_out: 'refused, signed out',
-  'off:off_allowed': 'would be allowed (off)', 'off:off_would_block': 'would be refused (off)' };
+  'off:off_allowed': 'would be allowed (off)', 'off:off_would_block': 'would be refused (off)',
+  'off:off_no_list': 'no sample list (off)' };
 loaders.import = async () => {
   try {
     const d = await api('/admin/api/import?days=' + $('#import-days').value);
@@ -1231,6 +1233,12 @@ loaders.import = async () => {
   } catch (e) { $('#import-table').replaceChildren(el('div', 'empty', 'Could not load: ' + e.message)); }
 };
 $('#import-days').onchange = () => loaders.import();
+$('#import-refresh').onclick = async () => {
+  const b = $('#import-refresh'); b.disabled = true;
+  try { await api('/admin/api/import/refresh', { method: 'POST', body: '{}' }); await loaders.import(); }
+  catch (e) { $('#import-list').textContent = 'Could not refresh the list: ' + e.message; }
+  finally { b.disabled = false; }
+};
 const bizHistoryState = { key: 'changed_at', dir: -1 };
 loaders.biz = async () => {
   try {

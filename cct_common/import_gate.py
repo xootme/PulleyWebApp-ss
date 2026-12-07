@@ -8,7 +8,8 @@ An app's /api/import calls check() once, on the final settings it read
 (after import_meta and any fallback reader):
 
     from cct_common import import_gate
-    import_gate.register(app, accounts.tokens.path, "pulleys", normalise=my_parser)   # at start
+    import_gate.register(app, accounts.tokens.path, "pulleys", description=DESC)   # at start
+    # (or defaults={"family": "GT2", "teeth": 20, ...}: the app's defaults, as data)
     ...
     blocked = import_gate.check(path, params, app="pulleys", account=acct, found=result)
     if blocked:
@@ -22,21 +23,35 @@ The order of the check (it allows on the first that holds):
 - the account has paid: a purchase ledger row (only payments writes kind
   'purchase') whose order wasn't refunded in full (Q1), or it's a member of
   a team whose pool has (team accounts Q9);
-- no sample list could be read at all (no fetch yet, no vendored copy):
-  allowed and flagged on the admin page (Q5);
+- no sample list at all (none fetched yet, no vendored copy): allowed and
+  flagged on the admin page (Q5); while the setting is off it's counted as
+  "off_no_list", not as allowed (0.91.0);
 otherwise it's refused: "sign_in" signed out, "buy" signed in (the texts
 are drafts awaiting the owner's wording).
 
 Samples: CCT_WebSite's sample-settings.v1.json ({version, built, apps: {app:
-[{id, params}]}}), fetched from SAMPLES_URL at most hourly and kept in the
-shared database (so every instance agrees), else the copy vendored in
-cct_common/data/ when there is one. Each sample's params and the imported
-settings go through the same fingerprint: the app's own normalise(params)
-(its parser with its defaults; register()), nested dicts flattened, view-only
-and delivery keys dropped, values compared as charging._norm does ("1" =
-true, 8 = 8.0, ""/0/false = off), then sha256. Every fingerprint an app ever
+[{id, params}]}}) from SAMPLES_URL, kept in the shared database (so every
+instance agrees), else the copy vendored in cct_common/data/ when there is
+one. An import never fetches it (0.91.0): the daily housekeeping does, in a
+process where an app registered the gate, and so does the admin's "Refresh
+list" (ImportGate.refresh()); a failed fetch keeps the last list.
+
+One rule for every app (0.91.0, the owner's "normaliser B", 2026-12-04): the
+app gives only its defaults, as data: register(defaults={...}) or its agent
+API Description (each param's default, per-part ones under every prefix;
+the dict wins where both name a key). A sample's params and the imported
+settings go through the same fingerprint: nested dicts flattened, a missing
+key filled from the defaults, only the keys the defaults name kept (anything
+else, view or delivery, is ignored), view-only and delivery keys dropped,
+values compared as charging._norm does ("1" = true, 8 = 8.0, ""/0/false =
+off), then sha256. Only an exact match is a sample. An app with no defaults
+registered is compared on the keys it has. Every fingerprint an app ever
 computed for a sample stays in sample_hashes (never removed), so a file made
 before an app changed a default still matches.
+
+self_check(app, roundtrip): for an app's own tests, before it wires check()
+in: every listed sample, exported by the app and read back by its Import
+(roundtrip), must come out of the gate as "sample".
 
 Counts: import_events (ts, app, outcome, enforced, account_id). The account
 is kept only on a refused signed-in import while the setting is on (for
@@ -52,6 +67,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+import shutil
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -63,11 +81,10 @@ log = logging.getLogger(__name__)
 
 SAMPLES_URL = "https://cheapcadtools.com/data/sample-settings.v1.json"
 VENDORED = Path(__file__).with_name("data") / "sample-settings.v1.json"
-FETCH_EVERY_S = 3600
-FETCH_TIMEOUT_S = 3
+FETCH_TIMEOUT_S = 10            # the housekeeping's or the admin's fetch, never an import's (0.91.0)
 CACHE_S = 300
 KEEP_ACCOUNT_S = 90 * 24 * 3600
-OUTCOMES = ("off_allowed", "off_would_block", "own_design", "sample", "paid", "no_list",
+OUTCOMES = ("off_allowed", "off_would_block", "off_no_list", "own_design", "sample", "paid", "no_list",
             "blocked_signed_in", "blocked_signed_out")
 
 # The owner's "d45 text ok" (2026-12-02), as written.
@@ -105,7 +122,8 @@ CREATE TABLE IF NOT EXISTS sample_lists (
 );
 """
 
-_NORMALISERS: dict = {}
+_DEFAULTS: dict = {}         # app -> {key: default}, flattened (normaliser B, 0.91.0)
+_REGISTERED: set = set()     # apps that registered the gate in this process: the housekeeping fetches the list
 _cache: dict = {}            # path -> (loaded_at, {"apps", "source", "built"})
 _hashed: set = set()         # (path, app, this list's hashes) already kept in sample_hashes
 
@@ -130,14 +148,28 @@ def _flat(params: dict) -> dict:
     return out
 
 
+def defaults_of(description) -> dict:
+    """{key: default} from an agent API Description: every param, and each
+    per-part one again under every prefix (a None default is "off")."""
+    out = {}
+    for p in description.params:
+        out[p.name] = p.default
+        if p.per_part:
+            for prefix in description.prefixes:
+                out[prefix + p.name] = p.default
+    return out
+
+
 def fingerprint(app: str, params: dict) -> str:
-    """The sample-comparison hash of a design's settings for this app."""
+    """The sample-comparison hash of a design's settings for this app (normaliser B)."""
     from .charging import ROUTE_ONLY_KEYS
     from .tokens import TRANSIENT_KEYS
-    norm = _NORMALISERS.get(app)
-    p = norm(dict(params or {})) if norm else dict(params or {})
+    got = _flat(dict(params or {}))
+    defaults = _DEFAULTS.get(app)
+    if defaults is not None:                 # the app's keys only, a missing one at its default
+        got = {k: got.get(k, d) for k, d in defaults.items()}
     drop = TRANSIENT_KEYS | ROUTE_ONLY_KEYS | VIEW_KEYS
-    flat = {k: _norm(v) for k, v in _flat(p).items()
+    flat = {k: _norm(v) for k, v in got.items()
             if k not in drop and not k.endswith("show_shaft") and not isinstance(v, (list, tuple))}
     flat = {k: v for k, v in flat.items() if v != ""}        # off and missing are the same
     return hashlib.sha256(json.dumps(sorted(flat.items()), separators=(",", ":")).encode()).hexdigest()
@@ -162,35 +194,17 @@ class ImportGate(SqliteDB):
 
     def samples(self) -> dict:
         """{"apps": {app: [params, ...]}, "source": "fetched" | "vendored" | None,
-        "fetched_at", "error"}: the latest list, fetching it at most hourly."""
+        "fetched_at", "tried_at", "error"}: the kept list, else the vendored
+        copy. Never fetches (0.91.0): refresh() does."""
         now = self._clock()
         hit = _cache.get(self.path)
         if hit and now - hit[0] < CACHE_S:
             return hit[1]
         with self._read() as db:
             row = db.execute("SELECT body, fetched_at, tried_at, error FROM sample_lists WHERE id = 1").fetchone()
-        if row is None or now - row["tried_at"] >= FETCH_EVERY_S:
-            body, err = None, None
-            try:
-                got = self._fetch_list()
-                if not isinstance(got, dict) or not isinstance(got.get("apps"), dict):
-                    raise ValueError("not a sample-settings.v1 list")
-                body = json.dumps(got)
-            except Exception as e:
-                err = f"{type(e).__name__}: {e}"[:300]
-            with self._write() as db:
-                if db.execute("SELECT 1 FROM sample_lists WHERE id = 1").fetchone():
-                    if body is not None:
-                        db.execute("UPDATE sample_lists SET body = ?, fetched_at = ?, tried_at = ?, error = NULL "
-                                   "WHERE id = 1", (body, now, now))
-                    else:
-                        db.execute("UPDATE sample_lists SET tried_at = ?, error = ? WHERE id = 1", (now, err))
-                else:
-                    db.execute("INSERT INTO sample_lists (id, body, fetched_at, tried_at, error) VALUES (1, ?, ?, ?, ?)",
-                               (body, now if body is not None else None, now, err))
-                row = db.execute("SELECT body, fetched_at, tried_at, error FROM sample_lists WHERE id = 1").fetchone()
-        out = {"apps": None, "source": None, "fetched_at": row["fetched_at"], "error": row["error"]}
-        if row["body"]:
+        out = {"apps": None, "source": None, "fetched_at": row["fetched_at"] if row else None,
+               "tried_at": row["tried_at"] if row else None, "error": row["error"] if row else None}
+        if row and row["body"]:
             out.update(apps=json.loads(row["body"])["apps"], source="fetched")
         elif VENDORED.exists():
             try:
@@ -199,6 +213,32 @@ class ImportGate(SqliteDB):
                 out["error"] = f"vendored copy unreadable: {e}"[:300]
         _cache[self.path] = (now, out)
         return out
+
+    def refresh(self) -> dict:
+        """Fetch the list now and keep it (the daily housekeeping, the admin's
+        Refresh list; never an import). A failure keeps the last list and
+        records why. Returns samples()."""
+        now = self._clock()
+        body, err = None, None
+        try:
+            got = self._fetch_list()
+            if not isinstance(got, dict) or not isinstance(got.get("apps"), dict):
+                raise ValueError("not a sample-settings.v1 list")
+            body = json.dumps(got)
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"[:300]
+        with self._write() as db:
+            if db.execute("SELECT 1 FROM sample_lists WHERE id = 1").fetchone():
+                if body is not None:
+                    db.execute("UPDATE sample_lists SET body = ?, fetched_at = ?, tried_at = ?, error = NULL "
+                               "WHERE id = 1", (body, now, now))
+                else:
+                    db.execute("UPDATE sample_lists SET tried_at = ?, error = ? WHERE id = 1", (now, err))
+            else:
+                db.execute("INSERT INTO sample_lists (id, body, fetched_at, tried_at, error) VALUES (1, ?, ?, ?, ?)",
+                           (body, now if body is not None else None, now, err))
+        _cache.pop(self.path, None)
+        return self.samples()
 
     def _sample_hashes(self, app: str, listed: dict) -> set:
         """This app's sample hashes: every one ever kept, plus the list's
@@ -254,7 +294,8 @@ class ImportGate(SqliteDB):
     # ── the check ──
 
     def decide(self, params: dict, *, app: str, account: Optional[str], found: Optional[dict]) -> str:
-        """The outcome, as if the setting were on (one of OUTCOMES' last six)."""
+        """The outcome, as if the setting were on (one of OUTCOMES' last six).
+        Reads the kept list only: never fetches (0.91.0)."""
         if found and found.get("saved"):
             return "own_design"
         listed = self.samples()
@@ -338,11 +379,16 @@ def _gate(path: str, clock=None) -> ImportGate:
     return g
 
 
-def register(app, path: str, app_name: str, *, normalise: Optional[Callable[[dict], dict]] = None) -> None:
-    """At the app's start: its normalise(params) (its own parser, defaults
-    filled in), and the hook that queues the GA event for an import's answer."""
-    if normalise is not None:
-        _NORMALISERS[app_name] = normalise
+def register(app, path: str, app_name: str, *, defaults: Optional[dict] = None, description=None) -> None:
+    """At the app's start: its defaults, as data (normaliser B: a dict, or its
+    agent API Description; the dict wins where both name a key), and the hook
+    that queues the GA event for an import's answer. From then on this
+    process's daily housekeeping fetches the sample list."""
+    if defaults is not None or description is not None:
+        d = defaults_of(description) if description is not None else {}
+        d.update(_flat(dict(defaults or {})))
+        _DEFAULTS[app_name] = d
+    _REGISTERED.add(app_name)
     from flask import g as flask_g
 
     @app.after_request
@@ -367,7 +413,8 @@ def check(path: str, params: dict, *, app: str, account: Optional[str] = None,
         outcome = gate.decide(params, app=app, account=account, found=found)
         blocked = outcome in ("blocked_signed_in", "blocked_signed_out")
         if not on:
-            gate.record(app, "off_would_block" if blocked else "off_allowed", False, None)
+            gate.record(app, "off_would_block" if blocked else "off_no_list" if outcome == "no_list"
+                        else "off_allowed", False, None)
             return None
         gate.record(app, outcome, True, account)
     except Exception:
@@ -380,6 +427,49 @@ def check(path: str, params: dict, *, app: str, account: Optional[str] = None,
     if outcome == "blocked_signed_out":
         return {"error": BLOCKED_SIGN_IN, "code": "IMPORT_NEEDS_PURCHASE", "blocked": "sign_in"}
     return {"error": BLOCKED_BUY, "code": "IMPORT_NEEDS_PURCHASE", "blocked": "buy"}
+
+
+def registered() -> bool:
+    """An app in this process registered the gate (the housekeeping fetches the list)."""
+    return bool(_REGISTERED)
+
+
+def self_check(app_name: str, roundtrip: Callable[[dict], dict], *, samples: Optional[dict] = None) -> dict:
+    """For an app's own tests (normaliser B, 0.91.0), before it wires check()
+    in: every sample listed for app_name, exported by the app and read back by
+    its Import (roundtrip(params) -> the settings Import read), must come out
+    of the gate as "sample". It runs the real gate, on a throwaway SQLite file,
+    with the app's registered defaults. samples: a sample-settings.v1 list
+    (default: the copy vendored in cct_common/data/). Returns {"source",
+    "checked", "failed": [{"id", "outcome" or "error"}]}; with no list,
+    checked is 0 and source None (nothing to check yet)."""
+    source = "given"
+    if samples is None:
+        if not VENDORED.exists():
+            return {"source": None, "checked": 0, "failed": []}
+        samples, source = json.loads(VENDORED.read_text(encoding="utf-8")), "vendored"
+    listed = [s for s in ((samples.get("apps") or {}).get(app_name) or []) if isinstance(s, dict)]
+    tmp = tempfile.mkdtemp(prefix="cct-import-check-")
+    path = os.path.join(tmp, "gate.sqlite3")
+    failed = []
+    try:
+        gate = ImportGate(path, fetch=lambda: samples)
+        gate.refresh()
+        for s in listed:
+            try:
+                got = roundtrip(dict(s.get("params") or {}))
+            except Exception as e:
+                failed.append({"id": s.get("id"), "error": f"{type(e).__name__}: {e}"[:300]})
+                continue
+            outcome = gate.decide(got, app=app_name, account=None, found=None)
+            if outcome != "sample":
+                failed.append({"id": s.get("id"), "outcome": outcome})
+    finally:
+        _cache.pop(path, None)
+        for k in [k for k in _hashed if k[0] == path]:
+            _hashed.discard(k)
+        shutil.rmtree(tmp, ignore_errors=True)           # SQLite closes each connection after use
+    return {"source": source, "checked": len(listed), "failed": failed}
 
 
 def _tag(event) -> None:

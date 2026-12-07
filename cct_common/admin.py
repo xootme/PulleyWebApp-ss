@@ -761,7 +761,17 @@ def register_admin(app, accounts, *, app_name: str = "CheapCADTools", app_versio
         from .settings import setting
         return jsonify({**out, "days": days, "on": setting(tokens.path, "import_requires_purchase") is True})
 
+    def import_refresh():
+        """The admin's Refresh list (0.91.0): fetch the sample list now."""
+        admin = _need_admin()
+        _need_same_origin()
+        from .import_gate import ImportGate
+        s = ImportGate(tokens.path, clock=clock).refresh()
+        app.logger.info("admin %s: import sample list refreshed (%s)", admin, s["source"] or s["error"])
+        return jsonify({"ok": True, "source": s["source"], "fetched_at": s["fetched_at"], "error": s["error"]})
+
     app.add_url_rule("/admin/api/import", view_func=import_report, methods=["GET"])
+    app.add_url_rule("/admin/api/import/refresh", view_func=import_refresh, methods=["POST"])
     app.add_url_rule("/admin/api/groups", view_func=groups_list, methods=["GET"])
     app.add_url_rule("/admin/api/groups/<group_id>/<any(approve, reject, close, recheck):action>",
                      view_func=group_decide, methods=["POST"])

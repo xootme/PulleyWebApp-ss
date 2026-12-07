@@ -578,22 +578,16 @@ def register_team_pages(app, accounts, *, email_sender=None) -> None:
             return fail(e, 409 if e.code == "ANSWERED" else 400)
         return redirect("/account/team", code=303)
 
-    last_digest = [0.0]
-
-    @app.before_request
     def _bump_digest():
-        """The waiting digests, at most once a minute from any request (no timer runs)."""
-        now = accounts._clock()
-        if now - last_digest[0] < 60:
-            return
-        last_digest[0] = now
-        try:
-            if on():
-                due = teams().bump_mail_due()
-                if due:
-                    send_bump_mail(due)
-        except Exception:
-            pass                                    # never break a request over it
+        """The waiting digests, at most once a minute, riding along with a
+        request that uses the database anyway (no timer runs; 0.92.0)."""
+        if on():
+            due = teams().bump_mail_due()
+            if due:
+                send_bump_mail(due)
+
+    from . import ride_along
+    ride_along.sweep(app, accounts.path, _bump_digest, every=60, clock=accounts._clock)
 
     app.add_url_rule("/account/team/bump", view_func=ask, methods=["POST"])
     app.add_url_rule("/account/team/bumps/<int:bid>", view_func=answer, methods=["POST"])

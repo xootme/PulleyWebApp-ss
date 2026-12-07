@@ -55,6 +55,7 @@ import urllib.parse
 import urllib.request
 from typing import Callable, Optional
 
+from . import sqlite_db
 from .sqlite_db import SqliteDB
 
 log = logging.getLogger(__name__)
@@ -394,7 +395,8 @@ def kick(path: str, *, clock: Callable[[], float] = time.time) -> None:
         if not _KICKING.acquire(blocking=False):
             return                                   # one drain at a time; it picks this job up
         try:
-            NewsletterSync(path, clock=clock).drain()
+            with sqlite_db.unmarked():                   # background: not a use (0.92.0)
+                NewsletterSync(path, clock=clock).drain()
         except Exception as e:
             log.warning("newsletter sync: %s", e)
         finally:
