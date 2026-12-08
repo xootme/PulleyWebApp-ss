@@ -3,7 +3,12 @@
 A fresh profile's Chrome fetched its components through Windows' BITS service every few
 seconds; on the msi laptop roundtrip_ui froze for about 70 s at 23:15 on 2026-11-27 and
 2026-12-01 while BITS stopped and restarted, and the page never settled. The flags every
-harness shares live in tests/browser/lib/chrome_flags.js, and every harness takes them there."""
+harness shares live in tests/browser/lib/chrome_flags.js, and every harness takes them there.
+
+The freeze came back on 2026-12-02 and 2026-12-07 with component updates off, each time with a
+refused ImmersiveShellBroker activation in msi's log as Chrome woke. So the shared list also
+stops Chrome's window-occlusion check, which goes through the Windows shell, and its slowing of
+renderers it takes for hidden (the owner's "chrome flags a", 2026-12-08)."""
 import json
 import re
 import shutil
@@ -17,12 +22,21 @@ ROOT = Path(__file__).resolve().parent.parent
 BROWSER = ROOT / 'tests' / 'browser'
 LIB = BROWSER / 'lib' / 'chrome_flags.js'
 HARNESSES = sorted(BROWSER.glob('*.js'))
-SHARED = ('--headless=new', '--remote-debugging-port=0', '--no-first-run', '--disable-component-update')
+NO_SHELL_WAIT = ('--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows',
+                 '--disable-renderer-backgrounding')
+SHARED = ('--headless=new', '--remote-debugging-port=0', '--no-first-run', '--disable-component-update',
+          *NO_SHELL_WAIT)
 
 
 def test_the_shared_flags_turn_component_updates_off():
     text = LIB.read_text(encoding='utf-8')
     for flag in SHARED:
+        assert f"'{flag}'" in text, flag
+
+
+def test_the_shared_flags_keep_chrome_off_the_shell():
+    text = LIB.read_text(encoding='utf-8')
+    for flag in NO_SHELL_WAIT:
         assert f"'{flag}'" in text, flag
 
 
@@ -55,3 +69,4 @@ def test_every_harness_starts_chrome_with_the_shared_flags(harness):
     assert args.startswith('...CHROME_FLAGS'), args[:80]
     for flag in SHARED:                              # from the shared list only, never its own copy
         assert flag not in args, flag
+    assert '--disable-features' not in args          # Chrome keeps only the last: it would undo the shared one

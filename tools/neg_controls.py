@@ -360,6 +360,15 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "chrome flags: every harness takes the shared list": ("tests/browser/roundtrip_ui.js",
         "const chrome = spawn(CHROME, [...CHROME_FLAGS, ...SOFTWARE_GL,",
         "const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', ...SOFTWARE_GL,"),
+    # ...and without the shell's window check or the hidden-renderer slowing (the owner's
+    # "chrome flags a", 2026-12-08)
+    "chrome flags: no window-occlusion check": ("tests/browser/lib/chrome_flags.js",
+        "  '--disable-features=CalculateNativeWinOcclusion',\n", "",
+        {"catcher": "tests/test_chrome_flags.py::test_the_shared_flags_keep_chrome_off_the_shell"}),
+    "chrome flags: a harness can't undo the shared features": ("tests/browser/roundtrip_ui.js",
+        "  `--user-data-dir=${profile}`, '--window-size=1500,1000', 'about:blank']);",
+        "  `--user-data-dir=${profile}`, '--window-size=1500,1000', '--disable-features=Translate', 'about:blank']);",
+        {"catcher": "tests/test_chrome_flags.py::test_every_harness_starts_chrome_with_the_shared_flags"}),
     # measure first ships dark (cct_common 0.62.0): both switches off until the owner turns them on
     "measure: the page carries the tag": ("templates/index.html",
         '  {{ cct_analytics() if cct_analytics is defined else "" }}\n', "\n"),
