@@ -424,6 +424,13 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "worker: e-box's bare slug gets its trailing slash": ("site/worker-cloudrun.js",
         "      return Response.redirect(`${url.origin}/tools/ebox/${url.search}`, 301);",
         "      return Response.redirect(`${url.origin}/tools/ebox/`, 301);"),
+    # PCB Importer's online library behind the same Access list (the owner's go, 2026-12-09)
+    "worker: pcb importer goes to pcbimporter-test": ("site/worker-cloudrun.js",
+        "      return toApp(request, env, PCBIMPORTER_TEST, path.slice('/tools/pcb-importer'.length), url);",
+        "      return toApp(request, env, PCBIMPORTER_TEST, path, url);"),
+    "worker: pcb importer's bare slug gets its trailing slash": ("site/worker-cloudrun.js",
+        "      return Response.redirect(`${url.origin}/tools/pcb-importer/${url.search}`, 301);",
+        "      return Response.redirect(`${url.origin}/tools/pcb-importer/`, 301);"),
     # a spline or hex bore's top ring starts off on the page, as in the connector (the owner's
     # "ring default off", 2026-12-04)
     "ring: the top ring box starts unticked": ("templates/index.html",
