@@ -389,6 +389,12 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "newsletter box: CORS only the two www origins": ("cct_common/newsletter_site.py",
         "        if origin in CORS_ORIGINS:", "        if origin:",
         {"catcher": "tests/test_newsletter_site_route.py::test_cors_answers_only_the_two_www_origins"}),
+    # the owner's "pulley dxf a", 2026-12-12: a zip with a bad setting is refused at once (bundles.py)
+    "zip: a bad setting is refused before the job": ("bundles.py", "    refuse_bad_settings(app)\n", "",
+        {"catcher": "tests/test_charging.py::test_bundle_refuses_a_bad_setting_at_once"}),
+    "zip: a setting refusal is not a failed download": ("bundles.py",
+        "                g.cct_download_failure_recorded = True\n", "",
+        {"catcher": "tests/test_charging.py::test_bundle_refuses_a_bad_setting_at_once"}),
     # cct_common 0.69.0: a failed download's row says whether a browser asked (vendored break)
     "download failures: a scanner is not a browser": ("cct_common/download_failures.py",
         '    return 1 if BROWSER_MARK in (request.headers.get("User-Agent") or "") else 0',

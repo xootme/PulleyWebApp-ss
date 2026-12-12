@@ -315,15 +315,69 @@ def test_bundle_refused_up_front_when_unaffordable(paid, monkeypatch):
 
 
 def test_bundle_failure_refunds_everything(paid, monkeypatch):
+    """A file that fails after the zip has started (here the STEP engine): the job fails and
+    every token comes back. (A setting the page couldn't have sent no longer gets this far: the
+    next tests.)"""
     monkeypatch.setenv('PULLEY_TESTING', '1')
-    bad = dict(P, family='BOGUS')
-    paid.designs = charges.designs
-    did = charges.designs.register(paid.acct, dict(DESIGN, family='BOGUS'))
-    r = _bundle(paid, [{'path': '/download/svg', 'params': dict(P, family='BOGUS')},
-                       {'path': '/download/step', 'params': bad}], design_id=did)
+    import app as A
+
+    def broken(*_a, **_k):
+        raise RuntimeError('small_step worker failed (rc=-9): killed')
+    monkeypatch.setattr(A, '_run_ss_worker', broken)
+    r = _bundle(paid, [{'path': '/download/svg', 'params': P}, {'path': '/download/step', 'params': P}])
+    assert r.status_code == 200, r.data[:300]
     status = paid.client.get(r.get_json()['status_url']).get_json()
     assert status['status'] == 'failed'
     assert paid.balance() == 20
+
+
+# A drive past the 10000 mm centre distance: the refusal the Dimensions panel and every
+# /download/* route give (geometry/labels.check), from the zip at once (the owner's "pulley dxf
+# a", 2026-12-12; a zip's DXF failed with it after the job's wait, 2026-11-10).
+TOO_FAR = dict(DESIGN, dual='true', center_distance='20000')
+TOO_FAR_ANSWER = {'error': 'Centre Distance must be 1 to 10000 mm.', 'field': 'center_distance', 'fix': '10000'}
+
+
+@pytest.fixture
+def failures():
+    import app as A
+    assert A._failure_store is not None
+    A._failure_store.clear()
+    yield A._failure_store
+    A._failure_store.clear()
+
+
+def _jobs():
+    from cct_common import job_queue
+    return len(job_queue._JOBS)
+
+
+def test_bundle_refuses_a_bad_setting_at_once(paid, failures, monkeypatch):
+    monkeypatch.setenv('PULLEY_TESTING', '1')
+    did = charges.designs.register(paid.acct, TOO_FAR)
+    jobs = _jobs()
+    assert paid.client.get('/api/dimensions', query_string=TOO_FAR).get_json() == TOO_FAR_ANSWER
+    r = _bundle(paid, [{'path': '/download/svg', 'params': TOO_FAR},
+                       {'path': '/download/dxf', 'params': TOO_FAR}], design_id=did)
+    assert r.status_code == 400 and r.get_json() == TOO_FAR_ANSWER       # the panel's own words
+    assert _jobs() == jobs                                               # no job
+    assert paid.balance() == 20 and not [h for h in paid.tokens.history(paid.acct) if h['kind'] == 'spend']
+    assert failures.list() == []                                         # not a failed download
+    assert r.headers.get('X-CCT-Download-Failure') == 'kept'             # nor one the page reports
+    # pulley 2's own settings too
+    r2 = _bundle(paid, [{'path': '/download/dxf', 'params': dict(DESIGN, dual='true', pulley='2',
+                                                                  p2_teeth='abc')}], design_id=did)
+    assert r2.status_code == 400 and r2.get_json()['field'] == 'p2_teeth'
+    assert _jobs() == jobs and failures.list() == []
+
+
+def test_bundle_with_tokens_off_refuses_a_bad_setting_at_once(client, failures, monkeypatch):
+    monkeypatch.setenv('PULLEY_TESTING', '1')
+    jobs = _jobs()
+    r = client.post('/api/download/bundle', json={
+        'name': 'x', 'files': [{'path': '/download/dxf', 'params': TOO_FAR}]})
+    assert r.status_code == 400 and r.get_json() == TOO_FAR_ANSWER
+    assert _jobs() == jobs and failures.list() == []
 
 
 def test_forged_internal_header_gets_no_free_download(paid):
