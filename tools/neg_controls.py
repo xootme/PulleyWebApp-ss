@@ -126,6 +126,13 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "pin: the night runs the pinned small_step": ("tools/nightly_test.py",
         "from exporters.small_step_pin import EXE as SMALL_STEP  # noqa: E402\n",
         "SMALL_STEP = r'C:\\Users\\cmyer\\Documents\\small_step\\target\\x86_64-pc-windows-gnu\\release\\small_step.exe'\n"),
+    # production's Linux small_step: its bytes and the minimum move together (the 0.25.0 pin, 2026-12-12)
+    "pin: production ships the pinned Linux bytes": ("exporters/small_step_pin.py",
+        "LINUX = ('0.25.0', 'b92d19de", "LINUX = ('0.25.0', 'b92d19df",
+        {"catcher": "tests/test_small_step_windows_pin.py::test_production_ships_the_pinned_linux_build"}),
+    "pin: the minimum is the version that ships": ("exporters/step_worker_ss.py",
+        "SMALL_STEP_MIN_VERSION = (0, 25, 0)", "SMALL_STEP_MIN_VERSION = (0, 26, 0)",
+        {"catcher": "tests/test_small_step_windows_pin.py::test_production_ships_the_pinned_linux_build"}),
     "backup: its run is counted": ("db_offsite_backup.py",
                                    '        with job_use(_env("DATABASE_URL"), "cct-db-backup", "backup"):',
                                    '        with __import__("contextlib").nullcontext():'),

@@ -69,9 +69,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # 0.18.4: a printed top flange is cut round a lobed captured-nut hub (0.18.3), and one
 # whose lobe reaches the tooth tips is refused by name (nut_lobe_past_flange_flat; the page
 # warns first, app._nut_lobe_past_flange); the Linux and Windows builds print the same
-# maths (ss-core's dmath). bin/small_step_linux is 0.18.4 from the same commit (148261a,
-# sha256 57c7d4ad...): raise this only with that binary.
-SMALL_STEP_MIN_VERSION = (0, 18, 4)
+# maths (ss-core's dmath).
+# 0.25.0: a lobed captured-nut hub's lobe is clipped to the rim, so a spoked one no longer
+# overlaps it (0.22.1; 32 of SmallStep's 1152 spoked captured-nut builds lighter by exactly
+# that overlap; the owner's "push" in SmallStep's tab); 0.22.2's edge cache; 0.23-0.25 change
+# no pulley build. bin/small_step_linux is 0.25.0 (792c22d, static), pinned by its sha256 in
+# exporters/small_step_pin.LINUX: raise this only with that binary and that pin.
+SMALL_STEP_MIN_VERSION = (0, 25, 0)
 
 _version_checked: dict = {}   # bin_path → True once verified
 # small_step builds a captured nut under a top ring counterbore correctly from
