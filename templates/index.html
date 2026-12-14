@@ -10,7 +10,7 @@
        then the layout every CCT app shares, then this page's own. -->
   <link rel="stylesheet" href="/static/cct/cct_theme.css">
   <link rel="stylesheet" href="/static/cct/cct_layout.css">
-  <link rel="stylesheet" href="/static/style.css?v=48">
+  <link rel="stylesheet" href="/static/style.css?v=49">
   {#- The GA4 tag (cct_common 0.62.0 measure, analytics_tag; "" while it is off, as it ships).
       register_account_routes adds cct_analytics, so with tokens off or the accounts
       database unhealthy there is none, and no tag. -#}
@@ -116,7 +116,7 @@
           Spline
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/Size_help.html#spline')" title="Spline help">&#9432;</button>
-          <span class="hub-arrow open" id="spline{{ n }}-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow open" id="spline{{ n }}-arrow" aria-expanded="true" aria-label="Spline settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body open" id="spline{{ n }}-body">
@@ -200,7 +200,7 @@
        onFeatureBuildToggle); the panel around it is its label, drawn in
        style.css (.mode3d). -->
   <label class="mode3d" data-picture="/static/help/mode3d.svg">
-    <input type="checkbox" id="feature_build" onchange="onFeatureBuildToggle()">
+    <input type="checkbox" id="feature_build" role="switch" aria-label="3D mode" onchange="onFeatureBuildToggle()">
     <img class="mode3d-pulley" src="/static/mode3d_pulley.png" alt="" width="30" height="26">
     <span class="mode3d-text">3D MODE</span>
     <span class="mode3d-switch" aria-hidden="true"></span>
@@ -275,7 +275,7 @@
           Belt Profile
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/BeltProfile_help.html')" title="Belt Profile help">&#9432;</button>
-          <span class="hub-arrow open" id="belt1-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow open" id="belt1-arrow" aria-expanded="true" aria-label="Belt Profile settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body open" id="belt1-body">
@@ -298,7 +298,7 @@
           Size
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/Size_help.html')" title="Size help">&#9432;</button>
-          <span class="hub-arrow open" id="size1-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow open" id="size1-arrow" aria-expanded="true" aria-label="Size settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body open" id="size1-body">
@@ -327,7 +327,7 @@
           Advanced
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/2d_advanced_help.html')" title="Advanced help">&#9432;</button>
-          <span class="hub-arrow" id="advanced1_arrow">&#9660;</span>
+          <button type="button" class="hub-arrow" id="advanced1_arrow" aria-expanded="false" aria-label="Advanced settings">&#9660;</button>
         </span>
       </div>
       <div id="advanced1_body" style="display:none">
@@ -366,14 +366,14 @@
     <section class="card fb-3d">
       <div class="hub-header" onclick="toggleHub(1)">
         <span style="display:flex;align-items:center;gap:7px;">
-          <input type="checkbox" id="hub1_enabled"
+          <input type="checkbox" id="hub1_enabled" aria-label="Hub"
                  onclick="event.stopPropagation()"
                  onchange="onHubEnabledChange(1)"
                  style="width:auto;accent-color:#0078d4;cursor:pointer;margin:0;">
           Hub
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/Hub_help.html')" title="Hub help">&#9432;</button>
-          <span class="hub-arrow" id="hub1-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow" id="hub1-arrow" aria-expanded="false" aria-label="Hub settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body" id="hub1-body">
@@ -418,11 +418,11 @@
     <section class="card">
       <div class="hub-header" onclick="toggleSpokes(1)">
         <span style="display:flex;align-items:center;gap:7px;">
-          <input type="checkbox" id="spokes1_enabled" onclick="event.stopPropagation(); onSpokesChange(1)" style="width:auto;accent-color:#0078d4;margin:0;">
+          <input type="checkbox" id="spokes1_enabled" aria-label="Spokes" onclick="event.stopPropagation(); onSpokesChange(1)" style="width:auto;accent-color:#0078d4;margin:0;">
           Spokes
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/spokes_2d_help.html')" title="Spokes help">&#9432;</button>
-          <span class="hub-arrow" id="spokes1-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow" id="spokes1-arrow" aria-expanded="false" aria-label="Spokes settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body" id="spokes1-body">
@@ -468,11 +468,11 @@
     <section class="card fb-3d">
       <div class="hub-header" onclick="toggleSection('flange1')">
         <span style="display:flex;align-items:center;gap:7px;">
-          <input type="checkbox" id="flange1_enabled" onclick="event.stopPropagation(); onFlangeChange(1)" style="width:auto;accent-color:#0078d4;margin:0;">
+          <input type="checkbox" id="flange1_enabled" aria-label="Flanges" onclick="event.stopPropagation(); onFlangeChange(1)" style="width:auto;accent-color:#0078d4;margin:0;">
           Flanges
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/flange_help.html')" title="Flange help">&#9432;</button>
-          <span class="hub-arrow" id="flange1-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow" id="flange1-arrow" aria-expanded="false" aria-label="Flanges settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body" id="flange1-body" style="display:none;">
@@ -575,6 +575,8 @@
       <h2 style="display:flex;align-items:center;justify-content:space-between;gap:7px;">Download
         <button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/Download_help.html')" title="Download help">&#9432;</button></h2>
       <button class="btn-download" onclick="openDownloadWindow()">⬇ Download</button>
+      <!-- M3 (b), the owner's "ux pulley rec", 2026-12-12: where STEP is, in 2D -->
+      <div class="hub-info fb-2d" id="step-in-3d">STEP files, hubs, flanges and belt width are in 3D Mode (the switch at the top left).</div>
       <label class="fb-2d" id="rim-layer1-wrap" data-picture="/static/help/rim_layer.svg" style="display:none;align-items:center;gap:6px;margin-top:6px;cursor:pointer;font-size:13px;">
         <input type="checkbox" id="rim_layer1_enabled" style="width:auto;accent-color:#0078d4;margin:0;">
         <span>Gen. Rim Layer<span class="rim-layer-who" id="rim-layer1-who"></span></span>
@@ -665,7 +667,7 @@
           Size
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/Size_help.html')" title="Size help">&#9432;</button>
-          <span class="hub-arrow open" id="size2-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow open" id="size2-arrow" aria-expanded="true" aria-label="Size settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body open" id="size2-body">
@@ -694,7 +696,7 @@
           Advanced
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/2d_advanced_help.html')" title="Advanced help">&#9432;</button>
-          <span class="hub-arrow" id="advanced2_arrow">&#9660;</span>
+          <button type="button" class="hub-arrow" id="advanced2_arrow" aria-expanded="false" aria-label="Advanced settings">&#9660;</button>
         </span>
       </div>
       <div id="advanced2_body" style="display:none">
@@ -733,14 +735,14 @@
     <section class="card fb-3d">
       <div class="hub-header" onclick="toggleHub(2)">
         <span style="display:flex;align-items:center;gap:7px;">
-          <input type="checkbox" id="hub2_enabled"
+          <input type="checkbox" id="hub2_enabled" aria-label="Hub"
                  onclick="event.stopPropagation()"
                  onchange="onHubEnabledChange(2)"
                  style="width:auto;accent-color:#0078d4;cursor:pointer;margin:0;">
           Hub
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/Hub_help.html')" title="Hub help">&#9432;</button>
-          <span class="hub-arrow" id="hub2-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow" id="hub2-arrow" aria-expanded="false" aria-label="Hub settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body" id="hub2-body">
@@ -785,11 +787,11 @@
     <section class="card">
       <div class="hub-header" onclick="toggleSpokes(2)">
         <span style="display:flex;align-items:center;gap:7px;">
-          <input type="checkbox" id="spokes2_enabled" onclick="event.stopPropagation(); onSpokesChange(2)" style="width:auto;accent-color:#0078d4;margin:0;">
+          <input type="checkbox" id="spokes2_enabled" aria-label="Spokes" onclick="event.stopPropagation(); onSpokesChange(2)" style="width:auto;accent-color:#0078d4;margin:0;">
           Spokes
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/spokes_2d_help.html')" title="Spokes help">&#9432;</button>
-          <span class="hub-arrow" id="spokes2-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow" id="spokes2-arrow" aria-expanded="false" aria-label="Spokes settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body" id="spokes2-body">
@@ -835,11 +837,11 @@
     <section class="card fb-3d">
       <div class="hub-header" onclick="toggleSection('flange2')">
         <span style="display:flex;align-items:center;gap:7px;">
-          <input type="checkbox" id="flange2_enabled" onclick="event.stopPropagation(); onFlangeChange(2)" style="width:auto;accent-color:#0078d4;margin:0;">
+          <input type="checkbox" id="flange2_enabled" aria-label="Flanges" onclick="event.stopPropagation(); onFlangeChange(2)" style="width:auto;accent-color:#0078d4;margin:0;">
           Flanges
         </span>
         <span class="hub-tools"><button class="btn-help" onclick="event.stopPropagation(); openHelpUrl('/static/flange_help.html')" title="Flange help">&#9432;</button>
-          <span class="hub-arrow" id="flange2-arrow">&#9660;</span>
+          <button type="button" class="hub-arrow" id="flange2-arrow" aria-expanded="false" aria-label="Flanges settings">&#9660;</button>
         </span>
       </div>
       <div class="hub-body" id="flange2-body" style="display:none;">
@@ -2036,10 +2038,12 @@ function clampBore(el) {
 }
 
 // ── Bore diameter geometry validation ────────────────────────────────────────
-// Without spokes: bore must be ≤ groove diameter − 1 mm
+// Without spokes: bore must be ≤ root diameter − 2 × 1.5 mm (B3, the owner's "ux pulley rec" and
+//                 "pulley wall b", 2026-12-12: the root the server's check reports, and its wall; it was
+//                 the OD − 1 mm here, called the groove diameter)
 // With spokes:    bore must be ≤ spoke void outer diameter − 1 mm
-//   groove_d      = od − 2 × tooth_ht
 //   void_outer_d  = groove_d − 2 × rim_depth
+let _dimsRoot = [];          // each pulley's root diameter, from the last /api/dimensions
 function _validateBore(n) {
   const boreEl  = document.getElementById(n === 1 ? 'bore' : 'p2_bore');
   const warnEl  = document.getElementById(`bore-warn-${n}`);
@@ -2053,6 +2057,7 @@ function _validateBore(n) {
 
   const tooth_ht  = spec.tooth_ht || 0;
   const groove_d  = od - 2 * tooth_ht;
+  const root_d    = _dimsRoot[n - 1];
 
   const spokesOn  = document.getElementById(`spokes${n}_enabled`)?.checked;
   let bore_max, limitLabel;
@@ -2061,12 +2066,15 @@ function _validateBore(n) {
     const void_od   = groove_d - 2 * rim_depth;
     bore_max   = void_od - 1;
     limitLabel = `spoke void OD ${void_od.toFixed(1)} mm − 1 mm`;
-  } else {
-    bore_max   = groove_d - 1;
-    limitLabel = `groove diameter ${groove_d.toFixed(1)} mm − 1 mm`;
+  } else if (root_d > 0) {
+    bore_max   = root_d - 3;
+    limitLabel = `root diameter ${CCTUnits.fmt(root_d, 2)}, less 1.5 mm of wall each side`;
+  } else {                   // no check back yet: the server's warning says it
+    warnEl.style.display = 'none';
+    return;
   }
 
-  if (bore > bore_max) {
+  if (bore > bore_max + 1e-6) {       // a bore at the limit passes (10.70 − 3 is 7.6999…)
     warnEl.textContent = `⚠ Bore ${CCTUnits.fmt(bore, 2)} exceeds limit of ${CCTUnits.fmt(bore_max, 2)} (${limitLabel})`;
     warnEl.style.display = 'block';
   } else {
@@ -3949,6 +3957,13 @@ const DIM_ROWS = [
   ['root_diameter',          'Root diameter'],
   ['tooth_height',           'Groove depth'],
   ['pitch_line_diff',        'Pitch line differential'],
+  // M9 (b), the owner's "ux pulley rec", 2026-12-12: the bore, flat, key and hub as built
+  ['bore',                   'Bore'],
+  ['flat_depth',             'D-flat depth'],
+  ['keyway_width',           'Keyway width × depth',
+   c => `${CCTUnits.fromMm(c.keyway_width).toFixed(CCTUnits.inch() ? CCTUnits.IN_DIGITS : 2)} × ${CCTUnits.fmt(c.keyway_depth, 2)}`],
+  ['hub_od',                 'Hub diameter'],
+  ['hub_height',             'Hub height'],
   ['spline_minor',           'Spline minor (the bore)'],
   ['spline_major',           'Spline major (its reach)'],
   ['shaft_minor',            'Sample shaft minor'],
@@ -4056,6 +4071,8 @@ function showDims(data, ticket) {
   if (lines.length) refusals.show(showWarnings, ticket);
   else { refusals.cancel(); showWarnings(); }
   if (data.error) return;
+  _dimsRoot = data.pulleys.map(c => c.root_diameter);
+  [1, 2].forEach(_validateBore);
 
   // Not in the 2D view with a flange on: its check leaves the flanges out (an unflanged
   // face needs more), so switching to 2D changed the design's clearance height, and a
@@ -5055,6 +5072,15 @@ function applyISO773Default(n) {
 // Belt Profile and each Size card fold away like the other cards. Folded or
 // not is a view preference remembered in this browser, not a setting (no
 // undo step, not in links or saved designs).
+// M2 (the owner's "ux pulley rec", 2026-12-12): each card's ▼ is a button that says whether its
+// card is open, for the keyboard and screen readers. Every toggle turns the arrow's 'open' class;
+// aria-expanded follows it here, so no toggle has to remember.
+function _syncArrowExpanded(a) { a.setAttribute('aria-expanded', a.classList.contains('open') ? 'true' : 'false'); }
+const _arrowWatch = new MutationObserver(ms => ms.forEach(m => _syncArrowExpanded(m.target)));
+document.querySelectorAll('button.hub-arrow').forEach(a => {
+  _syncArrowExpanded(a);
+  _arrowWatch.observe(a, { attributes: true, attributeFilter: ['class'] });
+});
 const FOLD_CARDS = ['belt1', 'size1', 'size2'];
 function toggleCard(id, open) {
   const body = document.getElementById(`${id}-body`);
@@ -5524,6 +5550,7 @@ function onHubChange(n) {
     } else {
       heightEl.min = 1;
     }
+    _hubFollows(heightEl, Math.max(10, parseFloat(heightEl.min) || 0));
   }
 
   _clampHubInput(document.getElementById(`hub${n}_height`));
@@ -5640,6 +5667,15 @@ function _initHubDefaults(n) {
 }
 
 // Update min/max attributes on hub and spoke inputs that depend on bore diameter
+// B2 (the owner's "ux pulley rec", 2026-12-12; option (a)): a Hub OD or Height nobody typed is
+// the app's (_initHubDefaults' rule: OD 2 × bore, height 10 mm, or the set screw's least), so it
+// follows the bore and the screw both ways: a 55 mm bore put right to 5.5 left the hub at 56.
+// One typed, set by an Auto-fix or loaded with a design is the user's (_userSet): only clamped.
+function _hubFollows(el, value) {
+  if (el && !el._userSet && Number.isFinite(value) && Math.abs(parseFloat(el.value) - value) > 1e-6)
+    el.value = value.toFixed(1);
+}
+
 function _updateHubMaxValues(n) {
   const bore = parseFloat(document.getElementById(n === 1 ? 'bore' : 'p2_bore').value) || 0;
   if (bore <= 0) return;
@@ -5660,6 +5696,7 @@ function _updateHubMaxValues(n) {
   const hubOdEl = document.getElementById(`hub${n}_od`);
   if (hubOdEl) {
     hubOdEl.min = (bore + 1).toFixed(1);
+    _hubFollows(hubOdEl, bore * 2);
     _clampHubInput(hubOdEl);
   }
 

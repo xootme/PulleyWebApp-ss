@@ -199,6 +199,25 @@ def test_flange_supports_and_nubs_reach_the_stl(gw, tmp_path):
     separate = stl('c', flange_top_separate=True)
     nubbed = stl('d', flange_top_separate=True, flange_nubs_enabled=True, flange_nub_count=6)
     assert supported != in_place and nubbed != separate
+    # B4 (UXReview 2026-12-12, the owner's "ux pulley rec", option (a)): a separate top flange's
+    # own file isn't exported to agents yet, so it is off unless asked for: one export holds both
+    import struct
+    def solid(b):                                   # the triangles, not the design note after them
+        return b[:84 + 50 * struct.unpack('<I', b[80:84])[0]]
+    assert solid(stl('e')) == solid(in_place)
+
+
+def test_a_printed_top_flange_is_made_in_place_by_default(client):
+    """B4: describe says so, and the files list names the pulley's STL without -1flange."""
+    d = client.get('/api/v1/describe').get_json()
+    p = {q['name']: q for q in d['params']}['flange_top_separate']
+    assert p.get('default') is False
+    printed = dict(ROUND, flange_enabled=True, flange_3dprint=True)
+    one = client.post('/api/v1/files', json={"params": printed, "parts": ["pulley1"], "formats": ["stl"]}).get_json()
+    assert len(one['files']) == 1 and '-1flange' not in one['files'][0]['name']
+    sep = client.post('/api/v1/files', json={"params": dict(printed, flange_top_separate=True), "parts": ["pulley1"],
+                                             "formats": ["stl"]}).get_json()
+    assert sep['files'][0]['name'].endswith('-1flange.stl')
 
 
 # small_step refuses this one by name (its "gap 65"): the ring's counterbore

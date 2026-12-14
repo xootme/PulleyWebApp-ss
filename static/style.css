@@ -219,3 +219,9 @@ label.mode3d.has-picture { text-decoration: none; cursor: pointer; }
 
 /* Num. Teeth | Outer Dia. side by side, as Sprocket and Gear Designer's Size card. */
 .size-row input { width: 100%; }
+
+/* M2: each card's ▼ is a button (the keyboard reaches it); it looks as the arrow did. */
+button.hub-arrow { background: none; border: 0; padding: 2px 4px; font: inherit; font-size: 10px;
+                   color: #0078d4; cursor: pointer; line-height: 1; }
+button.hub-arrow:focus-visible { outline: 2px solid #0078d4; outline-offset: 2px; border-radius: 3px; }
+#step-in-3d { margin-top: 6px; }

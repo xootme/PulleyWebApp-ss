@@ -67,6 +67,10 @@ def _params(families: dict, screw_sizes: list) -> list:
           per_part=True),
         P("hub_keyway_h", "number", "Keyway depth into the hub (ISO 773 t2 + corner clearance)",
           unit="mm", min=0.1, max=50, when={"hub_keyway_w": "set"}, group="Bore shape", per_part=True),
+        # M9 (a), the owner's "ux pulley rec", 2026-12-12: the page's ISO Key button, for agents
+        P("hub_keyway", "enum", "Size the keyway from the bore by ISO 773 (its width, and its depth: t2 plus "
+          "corner clearance), as the page's ISO Key button does", choices=("iso",), group="Bore shape",
+          per_part=True),
         P("bore_shape", "enum", "round (with hub_flat_depth or hub_keyway_* for a D-flat or keyway), or "
           "spline (a splined or hex bar bore: see spline_type)", choices=("round", "spline"),
           default="round", group="Bore shape", per_part=True),
@@ -150,7 +154,8 @@ def _params(families: dict, screw_sizes: list) -> list:
         P("flange_3dprint", "boolean", "Printed flanges (else metal plates)", when={"flange_enabled": True},
           group="Flanges", per_part=True),
         P("flange_top_separate", "boolean", "Print the top flange as a separate part (v1: its own file "
-          "isn't exported yet)", when={"flange_3dprint": True}, group="Flanges", per_part=True),
+          "isn't exported yet)", default=False, when={"flange_3dprint": True}, group="Flanges",
+          per_part=True),
         P("flange_angle", "number", "Flange angle (ISO: 8-25)", unit="deg", min=0, max=45,
           when={"flange_enabled": True}, group="Flanges", per_part=True),
         P("flange_rim_radius", "number", "How far the flange reaches past the teeth", unit="mm", min=0.5,
@@ -282,6 +287,23 @@ def _belt_centre(query: dict) -> dict:
     return dict(query, center_distance=_wire_number(centre))
 
 
+def _iso_keyway(query: dict) -> dict:
+    """hub_keyway "iso" (M9 (a), the owner's "ux pulley rec", 2026-12-12) as the keyway the page's
+    ISO Key button gives the bore (geometry/iso_keys.py): hub_keyway_w and _h, in place of any
+    given. Check, the files and their downloads all read the sizes, never the word."""
+    if not any(query.get(f"{pfx}hub_keyway") for pfx in ("", "p2_")):
+        return query
+    from cct_common.agent_api import _wire_number
+    from geometry import iso_keys
+    out = dict(query)
+    for pfx in ("", "p2_"):
+        if out.pop(f"{pfx}hub_keyway", None) != "iso" or out.get(f"{pfx}bore_shape") == "spline":
+            continue
+        w, h = iso_keys.keyway(float(out.get(f"{pfx}bore") or 8))
+        out[f"{pfx}hub_keyway_w"], out[f"{pfx}hub_keyway_h"] = _wire_number(w), _wire_number(h)
+    return out
+
+
 def _face_width(query: dict) -> dict:
     """clearance_height left out: the face as wide as the belt standard asks (the page's own
     default for a new design, its Dimensions panel's "Minimum face width"), the widest any
@@ -311,7 +333,7 @@ def check(query: dict) -> dict:
     from app import _dimensions, _spline_of, _spoke_fit
     from cct_common import splines
     from geometry import labels
-    query = _face_width(_belt_centre(query))
+    query = _face_width(_belt_centre(_iso_keyway(query)))
     try:                                 # the page's cap for these teeth, as the downloads hold it
         labels.compensation(query)
     except labels.SettingError as e:
@@ -341,7 +363,7 @@ def check(query: dict) -> dict:
 def files(query: dict, parts: list, formats: list) -> list:
     from app import PULLEY_SPECS, _resolve_key, _spline_of
     from geometry.pulley_geometry import BELT_FAMILIES, correct_center_distance
-    query = _face_width(_belt_centre(query))
+    query = _face_width(_belt_centre(_iso_keyway(query)))
     dual = query.get("dual") == "true"
     has_belt = query.get("family", "HTD") in BELT_FAMILIES
     family, pitch = query.get("family", "HTD"), query.get("pitch", "5M")
@@ -369,7 +391,7 @@ def files(query: dict, parts: list, formats: list) -> list:
         # The server's STL names: -1flange when the top flange is a separate part, and
         # with print supports (a top printed in place) a -w-supports copy too.
         printed = query.get(f"{pfx}flange_enabled") == "1" and query.get(f"{pfx}flange_3dprint") == "1"
-        separate = query.get(f"{pfx}flange_top_separate", "1") == "1"
+        separate = query.get(f"{pfx}flange_top_separate", "0") == "1"
         stl_name = f"{name}-1flange" if printed and separate else name
         add(f"pulley{n}", "stl", "/download/stl", base, f"{stl_name}.stl")
         if printed and not separate and query.get(f"{pfx}flange_supports_enabled") == "1":

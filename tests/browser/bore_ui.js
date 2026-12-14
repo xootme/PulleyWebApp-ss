@@ -350,6 +350,40 @@ async function main() {
   await setSel('#bore1_shape', 'round');
   check('no spline: no Spline card', await js("getComputedStyle(document.getElementById('spline1_card')).display === 'none'"));
 
+  // ── UXReview 2026-12-12, the owner's "ux pulley rec": M2, B2, B3's limit line, M9's rows ──
+  await js("localStorage.clear()");
+  await load(BASE + '/?family=GT&pitch=2M&teeth=20&bore=5');
+  await js("(() => { const d = document.getElementById('dual_enable'); if (d.checked) d.click(); const f = document.getElementById('feature_build'); if (!f.checked) f.click(); })()");
+  await settled('3D, one pulley');
+  await js("document.getElementById('hub1-arrow').focus()");
+  check('M2: the Hub ▼ is a named button the keyboard reaches',
+    await js("document.activeElement.id === 'hub1-arrow' && document.activeElement.getAttribute('aria-label') === 'Hub settings'"));
+  const hubOpen = "document.getElementById('hub1-body').classList.contains('open') && document.getElementById('hub1-arrow').getAttribute('aria-expanded') === 'true'";
+  const wasOpen = await js(hubOpen);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  check('…Enter opens the card, and the button says so', !wasOpen && await waitFor(hubOpen, 3000),
+    await js("document.getElementById('hub1-arrow').getAttribute('aria-expanded')"));
+  await js("(() => { const h = document.getElementById('hub1_enabled'); if (!h.checked) h.click(); })()");
+  await settled('the hub on');
+  const hub0 = await val('#hub1_od');
+  await setSel('#bore', '55');
+  await settled('a 55 mm bore');
+  check('B2: a hub nobody typed follows the bore', (await val('#hub1_od')) === '110.0', [hub0, await val('#hub1_od')]);
+  check('B3: the Bore line measures from the root, less 1.5 mm of wall a side',
+    (await text('#bore-warn-1')).includes('root diameter 10.70 mm, less 1.5 mm of wall each side'), await text('#bore-warn-1'));
+  await setSel('#bore', '5');
+  await settled('the bore put right');
+  check('B2: …and comes back when the bore is put right', (await val('#hub1_od')) === hub0, [hub0, await val('#hub1_od')]);
+  const dimRows = await js("[...document.querySelectorAll('#dims-table tr')].map(r => r.textContent)");
+  check('M9: the readout shows the bore and the hub as built', dimRows.some(r => r.startsWith('Bore') && r.includes('5.00 mm'))
+    && dimRows.some(r => r.startsWith('Hub diameter') && r.includes(`${Number(hub0).toFixed(2)} mm`)), dimRows);
+  await setSel('#hub1_od', '30');
+  await setSel('#bore', '55');
+  await setSel('#bore', '8');
+  await settled('a typed hub');
+  check('B2: a hub the user typed stays theirs', (await val('#hub1_od')) === '56', await val('#hub1_od'));
+
   finish(errors);
   ws.close(); chrome.kill();
 }

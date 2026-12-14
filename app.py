@@ -1317,6 +1317,100 @@ def _spline_fix(args, pfx, n, sp_obj, root_d, three_d):
     return fix, change
 
 
+# the least wall between a round bore (its keyway, a D-flat) and the tooth root: the owner's "pulley
+# wall b", 2026-12-12 (a spline keeps its own 1 mm); a hub round the bore keeps HUB_WALL_MM
+BORE_WALL_MM = 1.5
+HUB_WALL_MM = 1.0
+
+
+def _bore_reach(bore_mm, keyway_w_mm, keyway_h_mm):
+    """The diameter a round bore cuts to: its keyway's outer corners (the slot runs keyway_h past
+    the bore's wall, step_exporter's keyway rectangle), else the bore. A D-flat cuts inside it."""
+    if keyway_w_mm > 0 and keyway_h_mm > 0:
+        return 2 * math.hypot(bore_mm / 2 + keyway_h_mm, keyway_w_mm / 2)
+    return bore_mm
+
+
+def _bore_wall(args, pfx, n, who, root_d, three_d):
+    """A round bore, D-flat or keyway too close to the tooth root, or through it (B3, the owner's
+    "ux pulley rec", 2026-12-12; option (a)): at least BORE_WALL_MM of wall, on one pulley or two,
+    the page's and the agents' check alike. A spline has its own rule (_spline_fix); spokes in
+    3D put the bore in their own hub (the spoke fit's). Returns ([warning], [(fix, [change
+    text]), ...]): (a) the largest bore that leaves the wall, (b) the fewest more teeth that do."""
+    from exporters.flange_exporter import _pulley_radii
+    from geometry import labels
+    if _spline_of(args, pfx) or (three_d and args.get(f'{pfx}spokes_enabled') == '1'):
+        return [], []
+    family, pitch = args.get('family', 'HTD'), args.get('pitch', '5M')
+    spec = PULLEY_SPECS[_resolve_key(family, pitch)]
+    _, _, teeth, bore, _, cl_mm, _, pr_ex = _parse_stl_params(args, str(n))
+    kw_w, kw_h = _parse_hub_params(args, pfx)[6:8]
+    keyed = kw_w > 0 and kw_h > 0
+    reach = _bore_reach(bore, kw_w, kw_h)
+    wall = (root_d - reach) / 2
+    if bore <= 0 or wall >= BORE_WALL_MM - 1e-6:
+        return [], []
+    tail = 'Use a smaller bore or more teeth.'
+    if keyed and wall <= 0:
+        warn = (f'{who}The bore and its keyway reach Ø{reach:.2f} mm and cut through the tooth root '
+                f'(Ø{root_d:.2f} mm): the teeth would come loose. {tail}')
+    elif wall <= 0:
+        warn = (f'{who}The bore (Ø{bore:g} mm) cuts through the tooth root (Ø{root_d:.2f} mm): '
+                f'the teeth would come loose. {tail}')
+    elif keyed:
+        warn = (f'{who}The bore and its keyway reach Ø{reach:.2f} mm, leaving a {wall:.2f} mm wall '
+                f'under the teeth (root Ø{root_d:.2f} mm); it needs at least {BORE_WALL_MM:g} mm. {tail}')
+    else:
+        warn = (f'{who}The bore (Ø{bore:g} mm) leaves a {wall:.2f} mm wall under the teeth '
+                f'(root Ø{root_d:.2f} mm); it needs at least {BORE_WALL_MM:g} mm. {tail}')
+    fixes = []
+    r_max = root_d / 2 - BORE_WALL_MM            # (a) the largest bore, in the field's 0.1 mm steps
+    half = (math.sqrt(r_max ** 2 - (kw_w / 2) ** 2) - kw_h if keyed and r_max > kw_w / 2
+            else r_max if not keyed else 0.0)
+    new_bore = math.floor(round(2 * half * 10, 6)) / 10
+    # the field's least bore, and the page's keyway caps (75 % of the bore) keep the key as it is
+    if new_bore >= 1.0 and (not keyed or max(kw_w, kw_h) <= 0.75 * new_bore + 1e-9):
+        fixes.append(({'bore' if n == 1 else 'p2_bore': new_bore},
+                      [f'{who}bore {bore:g} → {new_bore:g} mm (leaves a {BORE_WALL_MM:g} mm wall under the teeth)']))
+    for t in range(teeth + 1, int(labels.limits()['teeth'].max) + 1):    # (b) more teeth
+        root_t = (getOuterDiameter(t, spec['pitch'], spec['pitch_line_diff'])
+                  - 2 * _pulley_radii(family, pitch, t, cl_mm, pr_ex)[2])
+        if (root_t - reach) / 2 >= BORE_WALL_MM - 1e-6:
+            fixes.append(({f'{pfx}teeth': t},
+                          [f'{who}teeth {teeth} → {t} (root Ø{root_t:.2f} mm leaves a {BORE_WALL_MM:g} mm wall)']))
+            break
+    return [warn], fixes
+
+
+def _metal_top_over_hub(args, pfx, n, who, r_od, fp, fix_set):
+    """M1 (the owner's "ux pulley rec", 2026-12-12; option (a)): a metal top flange's hole is
+    the hub's (flange_geometry.flange_inner_r_metal_top), so a hub as wide as the tooth tips
+    leaves the plate no ring: STEP refused it at download (small_step's flange_hole_past_teeth)
+    and the STL's plate was a sliver inside the hub. A loose plate can't go under a hub made in
+    one piece with the pulley (a printed top flange can: it is printed under it, the owner's
+    2026-10-12 rule), so it is warned of here, before Download. Not with spokes (the plate
+    stops at their rim). Returns ([warning], [(fix, [change text]), ...]): (a) a hub narrower
+    than the tips, if it still leaves the bore 1 mm of wall and no other fix widens it; (b) the
+    flanges printed, the top one with the pulley."""
+    if fp['flange_3dprint'] or args.get(f'{pfx}spokes_enabled') == '1':
+        return [], []
+    hub_od = _parse_hub_params(args, pfx)[0]
+    bore = _parse_stl_params(args, '2' if pfx else '1')[3]
+    if hub_od <= bore or hub_od / 2 < r_od - 1e-6:
+        return [], []
+    warn = [f'{who}The hub (Ø{hub_od:g} mm) is wider than the tooth tips (Ø{2 * r_od:.2f} mm), so a '
+            f'metal top flange can\'t fit over it. Narrow the hub, or 3D print the flanges.']
+    fixes = []
+    hub_key = f'hub{n}_od'
+    new_hub = math.floor((2 * r_od - 1e-3) * 2) / 2           # the Hub OD field's 0.5 mm steps
+    if hub_key not in fix_set and new_hub - bore >= 2 * HUB_WALL_MM - 1e-9:
+        fixes.append(({hub_key: new_hub}, [f'{who}hub OD {hub_od:g} → {new_hub:g} mm (narrower than the tooth '
+                                           f'tips, so the metal top flange fits over it)']))
+    fixes.append(({f'flange{n}_3dprint': True, f'flange{n}_top_separate': False},
+                  [f'{who}flanges: metal → 3D printed, the top one printed with the pulley']))
+    return warn, fixes
+
+
 def _spline_teeth_fix(args, pfx, n, sp_obj, reach, three_d):
     """The other way out of a spline within 1 mm of the tooth root (the owner, 2026-11-05: up to
     three): the fewest more teeth whose root leaves the 1 mm and holds the spline (_spline_fix
@@ -1923,6 +2017,28 @@ def _dimensions(args):
                 elif t_fix:
                     fix_set.update(t_fix)
                     changes += t_changes
+        else:
+            wall_warn, wall_fixes = _bore_wall(args, pfx, n, who, od - 2 * tooth_ht, three_d)
+            warnings += wall_warn
+            if wall_fixes:                   # (a) here, (b) in alts, or the one there is
+                (first, first_changes), rest = wall_fixes[0], wall_fixes[1:]
+                fix_set.update(first)
+                changes += first_changes
+                for alt, alt_changes in rest:
+                    offer('b', first, first_changes, alt, alt_changes)
+
+        # M9 (b), the owner's "ux pulley rec", 2026-12-12: what is built, echoed, so a user or an
+        # agent can check it before paying. A spline has its own rows (above).
+        e_hub_od, e_hub_h, *_e, e_flat, e_kw_w, e_kw_h = _parse_hub_params(args, pfx)
+        e_bore = _parse_stl_params(args, str(n))[3]
+        if not sp:
+            p['bore'] = e_bore
+            if e_flat > 0:
+                p['flat_depth'] = e_flat
+            if e_kw_w > 0 and e_kw_h > 0:
+                p.update(keyway_width=e_kw_w, keyway_depth=e_kw_h)
+        if three_d and e_hub_od > e_bore and e_hub_h > 0:
+            p.update(hub_od=e_hub_od, hub_height=e_hub_h)
 
         if three_d:
             ss_warn, *ss_ab = _set_screw_slot(args, pfx, n, who, od - 2 * tooth_ht)
@@ -2017,6 +2133,14 @@ def _dimensions(args):
                     alts[slot]['drop_changes'] += first_changes
                     alts[slot]['set'].update(alt)
                     alts[slot]['changes'] += alt_changes
+            metal_warn, metal_fixes = _metal_top_over_hub(args, pfx, n, who, R_OD, fp, fix_set)
+            warnings += metal_warn
+            if metal_fixes:                  # (a) a narrower hub here, (b) printed flanges in alts
+                (first, first_changes), rest = metal_fixes[0], metal_fixes[1:]
+                fix_set.update(first)
+                changes += first_changes
+                for alt, alt_changes in rest:
+                    offer('b', first, first_changes, alt, alt_changes)
             # Every flange flares from the tooth tips (R_OD); spokes only move its
             # inner edge. (A printed flange on a spoked pulley used to flare from
             # the groove bottom — fixed 2026-10-02.)
@@ -2161,6 +2285,12 @@ def _dimensions(args):
                 keep, lose = sorted((kept[k], v), key=lambda s: _screws.get(s).major_diameter)
                 kept_changes = [c for c in kept_changes if f'→ {lose} (' not in c]
                 out_changes = [c for c in out_changes if f'→ {lose} (' not in c]
+                v = keep
+            elif k.endswith('teeth') and k in kept and kept[k] != v:
+                # two ways to more teeth on one pulley (B3's and the teeth in mesh): the more
+                keep, lose = max(kept[k], v), min(kept[k], v)
+                kept_changes = [c for c in kept_changes if not ('teeth' in c and f'→ {lose} (' in c)]
+                out_changes = [c for c in out_changes if not ('teeth' in c and f'→ {lose} (' in c)]
                 v = keep
             out[k] = v
         return {'set': out, 'changes': kept_changes + out_changes}
@@ -4046,7 +4176,7 @@ def _parse_flange_params(args, prefix=''):
     """Return flange parameter dict from request args (shared by both routes)."""
     return dict(
         flange_3dprint    = args.get(f'{prefix}flange_3dprint', '0') == '1',
-        top_separate      = args.get(f'{prefix}flange_top_separate', '1') == '1',
+        top_separate      = args.get(f'{prefix}flange_top_separate', '0') == '1',   # B4: off till its file exports
         flange_angle_deg  = max(8.0,  min(25.0, _safe_float(args.get(f'{prefix}flange_angle'),   15.0))),
         rim_radius_mm     = max(0.5,  _safe_float(args.get(f'{prefix}flange_rim_radius'),  3.0)),
         flange_height_mm  = max(0.1,  _safe_float(args.get(f'{prefix}flange_height'),      1.5)),
