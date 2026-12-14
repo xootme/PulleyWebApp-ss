@@ -21,10 +21,13 @@
 // whose own page fix 6c96bcb this replaces): nothing is drawn while the canvas
 // is hidden or scrolled out of view, and drawing starts again when it's seen;
 // leaving the page for good (not into the back/forward cache) releases the
-// WebGL context at once and stops the loop. On software WebGL (no GPU, the
-// harnesses' Chrome) a heavy design's queued frames held the next page
-// 35-50 s; releasing the context first made it 2 s. viewer.render() draws one
-// frame now, for a page that reads the canvas (a thumbnail) while it's unseen.
+// WebGL context and stops the loop. On software WebGL (no GPU, the harnesses'
+// Chrome) a heavy design's queued frames held the next page 28-100 s (Pulley,
+// 6 of 6). pagehide fires only after that wait, so the release on leaving
+// doesn't shorten it; drawing on demand does: with onDemand the next page was
+// blank for about 1.8 s (Pulley's gate 3, 2026-12-14: 1764-1794 ms over two
+// designs). viewer.render() draws one frame now, for a page that reads the
+// canvas (a thumbnail) while it's unseen.
 //
 // onDemand (0.98.0, agreed with Pulley): draw only when something changed, not
 // every frame. These draw by themselves: the controls moving (a drag, and the
@@ -138,7 +141,8 @@ export function createViewer(container, {
       for (const e of entries) { if (e.isIntersecting && !shown) dirty = true; shown = e.isIntersecting; }
     }).observe(renderer.domElement);
   }
-  // Leaving for good: release the context now, not when Chrome gets to it.
+  // Leaving for good: release the context. This doesn't shorten a stalled
+  // leave (pagehide fires after the queued frames); onDemand does that.
   // A page kept in the back/forward cache (persisted) keeps its view.
   if (typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", (e) => {

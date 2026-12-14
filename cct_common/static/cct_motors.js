@@ -7,7 +7,15 @@
  * stepper's pull-out curve, its face and its shaft; "Edit figures" turns any
  * motor into a Custom one, the figures prefilled and editable (the owner's
  * Q9: figures that aren't the maker's are marked "measure your part"). The
- * server reads a Custom motor with cct_common.motors.custom().
+ * server reads a Custom motor with cct_common.motors.custom(). A motor's
+ * warning (the owner's words, 0.98.1) shows on the card; an outrunner's
+ * Shaft line is the stub past its rotor.
+ *
+ * 0.98.2 (the owner's D-38): no text section under the motor. A Specs
+ * button opens a dialog with the source, the figures, the curve, the face
+ * and the motor's note; a Datasheet link opens the maker's own page in a
+ * new tab, hidden when there is none. A Custom motor has neither: its
+ * figures are in the open editor. card.openSpecs() / card.closeSpecs().
  *
  *   <script src="static/cct/cct_motors_data.js"></script>
  *   <script src="static/cct/cct_motors.js"></script>
@@ -72,6 +80,16 @@
     dc: "DC (free speed and stall torque)",
     stepper: "Stepper (holding torque)",
     adapter: "Adapter:",
+    // 0.98.2 (D-38): the Specs button, the Datasheet link and the dialog's Close.
+    specs: "Specs",
+    datasheet: "Datasheet",
+    close: "Close",
+    // A family's label in the list, when it isn't its key, and a second line under it (0.98.2). The
+    // owner: "in the motor list use \"FRC DC-Motors (first robotics competition)\" split into 2 lines".
+    // A native group label is one line, so the second is a greyed entry that can't be picked (DRAFT:
+    // the owner hasn't chosen this over a custom dropdown yet).
+    family_FRC: "FRC DC-Motors",
+    family_FRC_line2: "(first robotics competition)",
   };
   const FAMILY_ORDER = ["Stepper", "FRC", "Brushed", "Gear motor", "Servo", "BLDC"];
 
@@ -161,6 +179,7 @@
 
   function shaftLine(o) {
     if (!o) return TEXTS.not_printed;
+    if (o.type === "RotorFace") return o.stub ? shaftLine(o.stub) : TEXTS.not_printed;
     const bits = [TEXTS[o.form] || o.form];
     if (o.d) bits.push(fmtLen(o.d));
     if (o.form === "dflat" && o.flat) bits.push(`${TEXTS.flat} ${fmtLen(o.flat)}`);
@@ -244,13 +263,16 @@
     const families = [...new Set(rows.map((r) => r.family))]
       .sort((a, b) => (FAMILY_ORDER.indexOf(a) + 99) % 99 - (FAMILY_ORDER.indexOf(b) + 99) % 99);
     for (const fam of families) {
-      const g = el("optgroup", { label: fam });
+      const g = el("optgroup", { label: TEXTS[`family_${fam}`] || fam, "data-family": fam });
+      const line2 = TEXTS[`family_${fam}_line2`];
+      if (line2) g.appendChild(el("option", { value: "", disabled: true, class: "cct-motor-family-line2", text: line2 }));
       for (const r of rows.filter((x) => x.family === fam)) g.appendChild(el("option", { value: r.id, text: r.name }));
       select.appendChild(g);
     }
     if (opts.custom !== false) select.appendChild(el("option", { value: "custom", text: TEXTS.custom }));
 
     const source = el("p", { class: "cct-motor-source" });
+    const warning = el("p", { class: "cct-motor-warning", role: "note", hidden: true });
     const measure = el("p", { class: "cct-motor-measure", text: TEXTS.measure, hidden: true });
     const figures = el("dl", { class: "cct-motor-figures" });
     const pictures = el("div", { class: "cct-motor-pictures" });
@@ -258,7 +280,36 @@
     const details = el("details", { class: "cct-motor-details" }, el("summary", { text: TEXTS.edit }), box);
     host.appendChild(el("label", { for: select.id, text: TEXTS.motor }));
     host.appendChild(select);
-    host.append(source, measure, figures, pictures, details);
+    const specsBtn = el("button", { type: "button", class: "cct-motor-specs-btn", text: TEXTS.specs,
+                                    "aria-haspopup": "dialog" });
+    const sheet = el("a", { class: "cct-motor-datasheet", text: TEXTS.datasheet, target: "_blank",
+                            rel: "noopener noreferrer", hidden: true });
+    const actions = el("div", { class: "cct-motor-actions" }, specsBtn, sheet);
+    const title = el("h2", { id: `${self.id}-specs-title`, class: "cct-motor-specs-title" });
+    const note = el("p", { class: "cct-motor-note", hidden: true });
+    const closeBtn = el("button", { type: "button", class: "cct-motor-specs-close", text: TEXTS.close });
+    const dialog = el("dialog", { class: "cct-motor-specs", "aria-labelledby": title.id },
+                      title, source, figures, pictures, note, closeBtn);
+    host.append(actions, warning, measure, details, dialog);
+
+    function openSpecs() {
+      if (!current() || dialog.open) return;
+      if (dialog.showModal) dialog.showModal(); else dialog.setAttribute("open", "");
+    }
+    function closeSpecs() {
+      if (!dialog.open) return;
+      if (dialog.close) dialog.close(); else dialog.removeAttribute("open");
+    }
+    specsBtn.addEventListener("click", openSpecs);
+    closeBtn.addEventListener("click", closeSpecs);
+    dialog.addEventListener("click", (e) => {      // a click on the backdrop, outside the box
+      const r = dialog.getBoundingClientRect();
+      if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) {
+        closeSpecs();
+      }
+    });
+    self.openSpecs = openSpecs;
+    self.closeSpecs = closeSpecs;
 
     const current = () => (select.value === "custom" ? null : byId.get(select.value) || null);
 
@@ -319,11 +370,24 @@
       pictures.textContent = "";
       if (!m) {
         source.textContent = "";
+        warning.textContent = "";
+        warning.hidden = true;
+        actions.hidden = true;
+        closeSpecs();
         measure.hidden = false;
         details.open = true;
         return;
       }
       source.textContent = `${TEXTS.source} ${m.source} (${m.basis})`;
+      warning.textContent = m.warning || "";
+      warning.hidden = !m.warning;
+      actions.hidden = false;
+      title.textContent = m.name;
+      const url = /^https:\/\//.test(m.datasheet || "") ? m.datasheet : "";
+      if (url) sheet.setAttribute("href", url); else sheet.removeAttribute("href");
+      sheet.hidden = !url;
+      note.textContent = m.note || "";
+      note.hidden = !m.note;
       measure.hidden = !needsMeasure(m);
       if (m.kind === "dc") {
         figure(figures, TEXTS.free_speed, fmtNum(m.free_rpm, "rpm", 5));

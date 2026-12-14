@@ -388,6 +388,13 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         '    _JINJA_NAMESPACE.setdefault("cct_analytics", lambda: \'<script async '
         'src="https://www.googletagmanager.com/gtag/js?id=GT-5DFRBV7T"></script>\')',
         {"catcher": "tests/test_measure_off.py::test_without_accounts_the_page_renders_with_neither"}),
+    # cct_common 0.99.0, the owner's "cookies b": with the switches on, no cct_src before "Allow
+    # analytics" (vendored break: the consent gate always says yes)
+    "measure: no source cookie before consent": ("cct_common/measure.py",
+        '    """The current request\'s visitor allowed analytics (0.99.0); False outside a request."""\n',
+        '    """The current request\'s visitor allowed analytics (0.99.0); False outside a request."""\n'
+        '    return True\n',
+        {"catcher": "tests/test_measure_off.py::test_switched_on_a_visitor_who_has_not_allowed_analytics_keeps_no_cookie"}),
     # cct_common 0.67.0: the website's newsletter box on this app's account routes (vendored breaks)
     "newsletter box: off, the sign-up is a 404": ("cct_common/newsletter_site.py",
         '        if not opt_in_on():\n            return _cors(jsonify({"error": "not found"})), 404',
@@ -477,8 +484,11 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         '  {{ cct_analytics() if cct_analytics is defined else "" }}\n',
         '  <script async src="https://www.googletagmanager.com/gtag/js?id=GT-5DFRBV7T"></script>\n'
         '  {{ cct_analytics() if cct_analytics is defined else "" }}\n'),
+    # 0.99.0 rewrote tag(): analytics_tag is read into tag_ (the banner's config; GA only after "Allow
+    # analytics"), so the break moved there (Controller's ruling 2026-12-14: an anchor the sync moved)
     "measure: no gtag script with analytics_tag off": ("cct_common/measure.py",
-        '        if not tag_on(path):\n            return ""', '        if False:\n            return ""'),
+        '        tag_ = tag_on(path)\n', '        tag_ = True\n',
+        {"catcher": "tests/test_measure_off.py::test_switches_off_no_gtag_and_a_ref_sets_no_cookie"}),
     "measure: no cct_src cookie with source_capture off": ("cct_common/measure.py",
         "        if (ref or src) and capture_on_for_request(path):", "        if (ref or src):"),   # 0.80.0's line
     "measure: the app turns analytics_tag on": ("accounts_setup.py",
@@ -605,6 +615,14 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "      if (refusedImport) { rec.problems.push(`import ${ext}: the page says: ${refusedImport}`); continue; }",
         "      if (false) { rec.problems.push(`import ${ext}: the page says: ${refusedImport}`); continue; }",
         {"catcher": "tests/test_roundtrip_import.py::test_a_refused_import_says_the_pages_words"}),
+    # cct_common 0.99.0: Orbitron 900 is the app's own, never Google's (campaign 2026-12-14-cct-common-0990-sync)
+    "fonts: the page loads the app's own Orbitron": ("templates/index.html",
+        '  <link rel="stylesheet" href="/static/cct/cct_fonts.css">\n', "\n",
+        {"catcher": "tests/test_self_hosted_fonts.py::test_the_page_loads_the_apps_own_orbitron"}),
+    "fonts: nothing is asked of Google Fonts": ("templates/index.html",
+        '  <link rel="stylesheet" href="/static/cct/cct_fonts.css">\n',
+        '  <link rel="stylesheet" href="/static/cct/cct_fonts.css">\n  <link rel="preconnect" href="https://fonts.gstatic.com">\n',
+        {"catcher": "tests/test_self_hosted_fonts.py::test_the_page_asks_nothing_of_google_fonts"}),
 }
 
 

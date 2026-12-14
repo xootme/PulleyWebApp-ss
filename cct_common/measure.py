@@ -57,11 +57,31 @@ analytics_tag
     A sign-in or purchase finishes on the server, so it leaves the event in
     the short-lived cookie EVENT_COOKIE and the page sends it
     (CCTAnalytics.flush(), on load and after the buy panel's payment).
+
+consent (0.99.0; the owner's "cookies b" and "cookies all rec", 2026-12-13)
+  - The website's banner decides, for the website and the tools alike: its
+    consent.js is copied verbatim to static/cct/cct_consent.js (change it
+    there first) and its cookie CONSENT_COOKIE ("cct_consent",
+    `v=1&analytics=granted|denied`, Domain=cheapcadtools.com) is read here.
+  - Nothing is kept or sent without "granted": no cct_src or cct_ev is
+    written, a cct_src left from before is deleted and not read, and GA
+    loads only when the banner calls window.cctAnalyticsLoad() (consent mode
+    basic: ad signals denied, analytics granted, _ga for 13 months).
+    gtag() and CCTAnalytics drop every call until then, so nothing made
+    before consent is sent later.
+  - A ?ref= or cct_land on a page seen before a choice is kept for the
+    grant: the page writes cct_src itself when "Allow analytics" is clicked
+    (the same value and 30 days, but not HttpOnly: a page can't set that).
+  - tag() carries the banner whenever analytics_tag or source_capture is on.
+    After a choice the page has a "Cookie settings" link at its foot (unless
+    the page has its own [data-cookie-settings]); the account menu has one too
+    (tokens.js). Both reopen the banner.
 """
 from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
@@ -69,6 +89,8 @@ COOKIE = "cct_src"
 COOKIE_DAYS = 30
 LAND_COOKIE = "cct_land"                      # the website's (site.js): src=<outside site>, 0.75.0
 EVENT_COOKIE = "cct_ev"
+CONSENT_COOKIE = "cct_consent"             # the website's banner: v=1&analytics=granted|denied
+CONSENT_V = "1"
 EVENT_COOKIE_S = 300
 TAG_ID = "GT-5DFRBV7T"
 EXT_KEY = "cct_measure"
@@ -97,6 +119,28 @@ def tag_on(path: str) -> bool:
 
 def capture_on_for_request(path: str) -> bool:
     return capture_on(path) and not team_member(path)
+
+
+def consent_state(cookie_value: Optional[str]) -> str:
+    """"granted", "denied" or "unset", as the banner's consent.js reads cct_consent."""
+    if not cookie_value:
+        return "unset"
+    try:
+        v = dict(part.split("=", 1) for part in unquote(cookie_value).split("&") if "=" in part)
+    except Exception:
+        return "unset"
+    if v.get("v") != CONSENT_V:
+        return "unset"
+    return v.get("analytics") if v.get("analytics") in ("granted", "denied") else "unset"
+
+
+def consent_granted() -> bool:
+    """The current request's visitor allowed analytics (0.99.0); False outside a request."""
+    try:
+        from flask import request
+        return consent_state(request.cookies.get(CONSENT_COOKIE)) == "granted"
+    except RuntimeError:
+        return False
 
 
 def team_member(path: str) -> bool:
@@ -193,14 +237,19 @@ def cookie_src(cookie_value: Optional[str]) -> Optional[str]:
 
 def request_ref() -> Optional[str]:
     """The current request's ref: the cookie's, else its own ?ref= (the
-    first page, whose answer sets the cookie)."""
+    first page, whose answer sets the cookie). None without consent (0.99.0)."""
     from flask import request
+    if not consent_granted():
+        return None
     return cookie_ref(request.cookies.get(COOKIE)) or clean_ref(request.args.get("ref"))
 
 
 def request_src() -> Optional[str]:
-    """The current request's outside site: cct_src's, else the website's cct_land's."""
+    """The current request's outside site: cct_src's, else the website's cct_land's.
+    None without consent (0.99.0)."""
     from flask import request
+    if not consent_granted():
+        return None
     return cookie_src(request.cookies.get(COOKIE)) or cookie_src(request.cookies.get(LAND_COOKIE))
 
 
@@ -241,9 +290,14 @@ def _secure() -> bool:
 
 def keep_ref(path: str, response):
     """after_request: a page answering a ?ref=, or carrying the website's
-    cct_land (0.75.0), sets the cookie, once: its ref and outside site."""
+    cct_land (0.75.0), sets the cookie, once: its ref and outside site.
+    Only with consent (0.99.0); without it a cct_src left from before goes."""
     from flask import request
     try:
+        if not consent_granted():
+            if request.cookies.get(COOKIE):
+                response.delete_cookie(COOKIE, path="/", secure=_secure(), httponly=True, samesite="Lax")
+            return response
         if (request.method != "GET" or response.status_code != 200 or response.mimetype != "text/html"
                 or request.path.startswith("/admin") or request.cookies.get(COOKIE)):
             return response
@@ -263,7 +317,7 @@ def queue_event(path: str, response, name: str, params: dict):
     tag is on: a sign-in or a payment that finished on the server."""
     from flask import request
     try:
-        if not tag_on(path):
+        if not tag_on(path) or not consent_granted():
             return response
         queued = []
         try:
@@ -281,9 +335,12 @@ def queue_event(path: str, response, name: str, params: dict):
 
 # ── the tag ─────────────────────────────────────────────────────────────────
 
-_TAG_JS = r"""window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}
+_TAG_JS = r"""window.dataLayer=window.dataLayer||[];
 (function(c){
-var on=/^(www\.)?cheapcadtools\.com$/.test(location.hostname)&&!/^\/admin(\/|$)/.test(location.pathname);
+var on=c.tag&&/^(www\.)?cheapcadtools\.com$/.test(location.hostname)&&!/^\/admin(\/|$)/.test(location.pathname);
+var loaded=false;
+function gtag(){if(loaded)dataLayer.push(arguments);}
+window.gtag=gtag;
 var ref=c.ref||null;
 function clean(u){try{var x=new URL(u,location.href),r=x.searchParams.get('ref'),k=[];
 if(r&&!ref&&x.origin===location.origin)ref=r;
@@ -292,35 +349,61 @@ k.push(encodeURIComponent(n)+'='+encodeURIComponent(v));});
 return x.origin+x.pathname+(k.length?'?'+k.join('&'):'');}catch(e){return '';}}
 var loc=clean(location.href),from=document.referrer?clean(document.referrer):'';
 var base={app:c.app,surface:'page'};if(ref)base.ref=ref;
-function event(n,p){if(!on)return;var q={},k;for(k in base)q[k]=base[k];for(k in p||{})q[k]=p[k];
+function event(n,p){if(!loaded)return;var q={},k;for(k in base)q[k]=base[k];for(k in p||{})q[k]=p[k];
 q.page_location=loc;q.page_referrer=from;gtag('event',n,q);}
-function flush(){var m=document.cookie.match(/(?:^|;\s*)cct_ev=([^;]*)/);if(!m)return;
+function flush(){if(!loaded)return;var m=document.cookie.match(/(?:^|;\s*)cct_ev=([^;]*)/);if(!m)return;
 document.cookie='cct_ev=; Max-Age=0; Path=/; SameSite=Lax';
 try{JSON.parse(decodeURIComponent(m[1])).forEach(function(e){event(e[0],e[1]);});}catch(e){}}
 window.CCTAnalytics={on:on,event:event,flush:flush};
-if(!on)return;
+function keep(){if(!c.keep||/(?:^|;\s*)cct_src=/.test(document.cookie))return;
+document.cookie='cct_src='+encodeURIComponent(c.keep)+'; Max-Age='+c.keepS+'; Path=/; SameSite=Lax'+(location.protocol==='https:'?'; Secure':'');}
+window.cctAnalyticsLoad=function(){keep();if(!on)return;
+if(loaded){gtag('consent','update',{analytics_storage:'granted'});return;}loaded=true;
+gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:'granted'});
 var s=document.createElement('script');s.async=true;
 s.src='https://www.googletagmanager.com/gtag/js?id='+c.id;document.head.appendChild(s);
 gtag('js',new Date());
 gtag('set',{page_location:loc,page_referrer:from});
-var cfg={page_location:loc,page_referrer:from,app:c.app,surface:'page'};if(ref)cfg.ref=ref;
+var cfg={page_location:loc,page_referrer:from,app:c.app,surface:'page',cookie_expires:34128000};if(ref)cfg.ref=ref;
 gtag('config',c.id,cfg);
-flush();
+flush();};
+function foot(){if(document.querySelector('[data-cookie-settings]'))return;
+var p=document.createElement('p');p.className='cct-cookie-foot';
+p.style.cssText='margin:.75rem 0;text-align:center;font-size:12px';
+var a=document.createElement('a');a.href='#';a.setAttribute('data-cookie-settings','');a.textContent='Cookie settings';
+p.appendChild(a);document.body.appendChild(p);}
+function ready(){var k=window.CCTConsent;if(!k)return;
+if(k.state()!=='unset')foot();else k.onChange(foot);}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready);else ready();
 })(%s);"""
+
+# The website's banner, verbatim (static/cct/cct_consent.js), after the hooks above.
+CONSENT_JS = (Path(__file__).with_name("static") / "cct_consent.js").read_bytes().decode("utf-8")
+assert "</script" not in CONSENT_JS.lower()
 
 
 def tag(path: str, app: str) -> str:
-    """The GA4 snippet for a page's <head> while analytics_tag is on, else ""."""
+    """The page's <head> part while analytics_tag or source_capture is on
+    (0.99.0: the consent banner, and GA only after "Allow analytics"), else ""."""
     try:
-        if not tag_on(path):
+        tag_ = tag_on(path)
+        capture = capture_on_for_request(path)
+        if not (tag_ or capture):
             return ""
-        ref = None
+        ref, keep = None, None
         try:
+            from flask import request
             ref = request_ref()
+            if capture and not consent_granted():     # keep_ref drops an old cct_src on this answer
+                r = clean_ref(request.args.get("ref"))
+                src = cookie_src(request.cookies.get(LAND_COOKIE))
+                if r or src:
+                    keep = urlencode([(k, v) for k, v in (("ref", r), ("src", src)) if v])
         except RuntimeError:                     # outside a request
             pass
-        cfg = json.dumps({"id": TAG_ID, "app": str(app)[:40], "ref": ref}).replace("</", "<\\/")
-        return "<script>" + (_TAG_JS % cfg) + "</script>"
+        cfg = json.dumps({"id": TAG_ID, "app": str(app)[:40], "ref": ref, "tag": tag_, "keep": keep,
+                          "keepS": COOKIE_DAYS * 24 * 3600}).replace("</", "<\\/")
+        return "<script>" + (_TAG_JS % cfg) + "</script><script>" + CONSENT_JS + "</script>"
     except Exception:
         return ""
 

@@ -85,6 +85,18 @@ async function main() {
   await send('Page.navigate', { url: BASE + '/' });
   await settled(BASE + '/');
 
+  // ── 0. Orbitron 900 from the app itself (cct_common 0.99.0's cct_fonts.css), never Google ──
+  // fonts.check alone is true when no Orbitron face exists at all (a fallback needs no loading),
+  // so the check is that this page's Orbitron 900 face loaded and the 3D MODE label uses it.
+  const orbitron = await js(`document.fonts.load('900 1em Orbitron').then(() => ({
+    loaded: [...document.fonts].some(f => f.family.replace(/["']/g, '') === 'Orbitron' && String(f.weight) === '900' && f.status === 'loaded'),
+    check: document.fonts.check('900 1em Orbitron'),
+    label: getComputedStyle(document.querySelector('.mode3d-text')).fontFamily,
+    google: performance.getEntriesByType('resource').filter(e => /fonts\.(googleapis|gstatic)\.com/.test(e.name)).length }))`);
+  check('fonts: Orbitron 900 loads from the app, and the 3D MODE label uses it',
+        orbitron.loaded && orbitron.check && /Orbitron/.test(orbitron.label), orbitron);
+  check('fonts: nothing asked of Google', orbitron.google === 0, orbitron);
+
   // ── 1. first visit: "Pulley 1" beside "Pulley 2" ────────────────────────────
   check('first visit: Two Pulley Drive is on', await js(`document.getElementById('dual_enable').checked`));
   const t1 = await text('panel1-title');

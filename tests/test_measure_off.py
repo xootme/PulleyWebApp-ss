@@ -24,20 +24,26 @@ from cct_common import measure
 from cct_common.settings import settings_for
 c = app.app.test_client()
 
-def look():
+def look(consent):
+    # consent: the website banner's cookie as it writes it (cct_common 0.99.0), or None (never answered)
+    if consent:
+        c.set_cookie(measure.CONSENT_COOKIE, "v%3D1%26analytics%3D" + consent)
     r = c.get("/", query_string={"ref": "site-header"})
     html = r.get_data(as_text=True)
     cookie = [h for h in r.headers.getlist("Set-Cookie") if h.startswith(measure.COOKIE + "=")]
     c.delete_cookie(measure.COOKIE)
+    c.delete_cookie(measure.CONSENT_COOKIE)
     return {"status": r.status_code, "tag": measure.TAG_ID in html, "gtag": "googletagmanager" in html,
             "cookie": cookie}
 
 state = app._accounts_state
-out = {"healthy": state.healthy, "off": look()}
+out = {"healthy": state.healthy, "off": look("granted")}
 s = settings_for(state.tokens.path)
 s.set("analytics_tag", True, by="test_measure_off")
 s.set("source_capture", True, by="test_measure_off")
-out["on"] = look()
+out["on"] = look("granted")
+out["on_unasked"] = look(None)
+out["on_denied"] = look("denied")
 print(json.dumps(out))
 """
 
@@ -74,6 +80,13 @@ def test_the_page_carries_both_once_the_owner_turns_them_on(page):
     assert on['status'] == 200 and on['tag'] and on['gtag'], on
     assert len(on['cookie']) == 1 and on['cookie'][0].startswith('cct_src=ref=site-header;') \
         and 'HttpOnly' in on['cookie'][0]
+
+
+def test_switched_on_a_visitor_who_has_not_allowed_analytics_keeps_no_cookie(page):
+    """The owner's "cookies b" (cct_common 0.99.0): nothing is kept before "Allow analytics". With
+    both switches on, a visitor who never answered the banner, or who declined, gets no cct_src."""
+    for who in ('on_unasked', 'on_denied'):
+        assert page[who]['status'] == 200 and page[who]['cookie'] == [], (who, page[who])
 
 
 def test_without_accounts_the_page_renders_with_neither(tmp_path):

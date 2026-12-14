@@ -376,6 +376,8 @@
   }
 
   // "My account" as a menu: My account (the account page), My shares, Sign out.
+  // 0.99.0: and "Cookie settings" (the owner's "cookies all rec"), which reopens the
+  // consent banner, when the page has it (cct_common.measure's tag).
   function accountMenu(page) {
     const wrap = el('span', 'cct-account-menu');
     const b = el('button', 'cct-btn cct-btn-primary', 'My account');
@@ -395,6 +397,13 @@
     };
     if (page) list.append(link('My account', '/account/'));
     list.append(link('My shares', api('account/designs?shares=1')));
+    if (window.CCTConsent) {                       // the menu stops clicks: open it here
+      const ck = el('button', 'cct-menu-item', 'Cookie settings');
+      ck.type = 'button';
+      ck.setAttribute('role', 'menuitem');
+      ck.addEventListener('click', () => { show(false); window.CCTConsent.open(); });
+      list.append(ck);
+    }
     const out = el('button', 'cct-menu-item', 'Sign out');
     out.type = 'button';
     out.setAttribute('role', 'menuitem');

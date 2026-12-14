@@ -51,6 +51,8 @@ class TNut:
     width: Optional[float] = None   # across the slot, under the lips
     neck_w: Optional[float] = None  # the part that sits in the opening
     height: Optional[float] = None  # overall, the maker's "T" where it gives one
+    body_h: Optional[float] = None  # the body below the rail's lips, as printed (0.98.1, MotorMount's
+                                    # shortest screw: lip + body_h)
     source: str = ""
     basis: str = MFR
     note: str = ""
@@ -97,14 +99,14 @@ PROFILES: list = [
         lengths=(50.0, 4000.0, 0.5, 0.5),
         nuts=(
             TNut("Post-assembly stopper nut", "drop_in", ("M3", "M4", "M5"), part="HNTA5",
-                 length=15.0, width=8.0, neck_w=5.8, height=3.2, source=_NUTS5,
+                 length=15.0, width=8.0, neck_w=5.8, height=3.2, body_h=2.5, source=_NUTS5,
                  note="2.5 below the neck; reference tightening torque M5 6.8 N·m"),
             TNut("Post-assembly insertion nut", "drop_in", ("M3", "M4"), part="HNTF5",
-                 length=10.0, width=6.0, neck_w=5.8, height=4.1, source=_NUTS5,
+                 length=10.0, width=6.0, neck_w=5.8, height=4.1, body_h=3.3, source=_NUTS5,
                  note="rhombic, turns into the slot (6 across at 15°); body 3.3; T 4.1 steel, "
                       "5.0 sintered (HNTFSN5); M5 only in the HNTAT5 set"),
             TNut("Pre-assembly short nut", "slide_in", ("M3", "M4", "M5"), part="HNTJ5",
-                 length=10.0, width=8.0, neck_w=5.8, height=4.1, source=_NUTS5,
+                 length=10.0, width=8.0, neck_w=5.8, height=4.1, body_h=3.3, source=_NUTS5,
                  note="slid in from an end before assembly; 3.3 / 4.1 as printed"),
         ),
         source=_HFS5,

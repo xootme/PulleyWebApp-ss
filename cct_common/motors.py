@@ -161,7 +161,8 @@ class CableExit:
 class Face:
     """How a motor mounts. mount "face" (a front face with a pilot: NEMA,
     FRC), "ears" (RC servo tabs), "case_holes" (bus servos) or
-    "stator_face" (an outrunner's fixed side)."""
+    "stator_face" (an outrunner's fixed side: the body beyond it is the
+    rotor and turns)."""
     patterns: Tuple[HolePattern, ...] = ()
     mount: str = "face"
     pilot_d: Optional[float] = None
@@ -343,6 +344,8 @@ class DCMotor(_Motor):
     face: Optional[Face] = None
     output: Optional[Shaft] = None
     mass_g: Optional[float] = None
+    warning: str = ""                      # the owner's words, shown on the Motor card (0.98.1)
+    datasheet: str = ""                    # the maker's own page, https (0.98.2, D-38): the card's link
     kind = "dc"
 
     def speed_at(self, torque_nm: float) -> float:
@@ -381,6 +384,8 @@ class Stepper(_Motor):
     output: Optional[Shaft] = None
     mass_g: Optional[float] = None
     encoder: bool = False
+    warning: str = ""                      # the owner's words, shown on the Motor card (0.98.1)
+    datasheet: str = ""                    # the maker's own page, https (0.98.2, D-38): the card's link
     kind = "stepper"
 
     def pullout_at(self, rpm: float) -> Optional[float]:
@@ -440,6 +445,8 @@ class Servo(_Motor):
     output: Optional[object] = None        # SplineHorn
     mass_g: Optional[float] = None
     variant_of: Optional[str] = None       # one housing, several gear codes
+    warning: str = ""                      # the owner's words, shown on the Motor card (0.98.1)
+    datasheet: str = ""                    # the maker's own page, https (0.98.2, D-38): the card's link
     kind = "servo"
 
     def torque_available(self, rpm: float):
@@ -484,6 +491,8 @@ class BLDC(_Motor):
     supply: str = ""                       # the driver's input, as printed ("220VAC", "20-50VDC")
     shaft: str = ""                        # where the shaft's form isn't printed: its size only
     note: str = ""
+    warning: str = ""                      # the owner's words, shown on the Motor card (0.98.1)
+    datasheet: str = ""                    # the maker's own page, https (0.98.2, D-38): the card's link
     kind = "bldc"
 
     def torque_available(self, rpm: float):
@@ -656,6 +665,19 @@ DC_MOTORS = [
             "Pololu #1093; micro metal gearmotors datasheet rev 6.2, p. 4 (stall theoretical)",
             family="Gear motor"),
 ]
+
+# The makers' own pages for the card's Datasheet link (0.98.2, the owner's D-38 "q4 a"), each opened
+# plainly 2026-12-14. VEX's motors.vex.com, where the CIM, Mini CIM, BAG and 775pro figures came from,
+# now goes to VEX's home page, so those four have none; CTRE's motors (Kraken X44, Minion, Falcon) name
+# only its test lab or a guide, so none either.
+_WCP_X60 = "https://docs.wcproducts.com/welcome/electronics/kraken-x60/kraken-x60-motor/overview-and-features/physical-specifications"
+_DC_PAGES = {
+    "kraken-x60": _WCP_X60, "kraken-x60-foc": _WCP_X60,
+    "neo": "https://www.revrobotics.com/rev-21-1650/",
+    "neo-550": "https://www.revrobotics.com/rev-21-1651/",
+    "neo-vortex": "https://www.revrobotics.com/rev-21-1652/",
+}
+DC_MOTORS = [replace(m, datasheet=_DC_PAGES.get(m.id, "")) for m in DC_MOTORS]
 STEPPERS = [
     Stepper("17hs19-2004s1", "NEMA 17 StepperOnline 17HS19-2004S1", 0.59, 2.0, "5 mm D-cut",
             ((100, 0.413), (300, 0.407), (400, 0.423), (600, 0.363), (800, 0.287), (1000, 0.232),
@@ -741,6 +763,98 @@ _FRAMES = {"N17": ("square", 42.0, "NEMA 17"), "N23": ("square", 57.0, "NEMA 23"
 _SHAFT_FORMS = {"O": "round", "D": "dflat", "K": "keyed"}
 
 
+# Each StepperOnline row's product page, for the card's Datasheet link (0.98.2, the owner's D-38 "q4 a"):
+# its listing pages (bldc-motor pages 1-5, servo-motor pages 1-10) re-read plainly 2026-12-14, 1.3 s
+# apart, no refusal. A row's page is the one listed address that ends in its model.
+_SO_SITE = "https://www.omc-stepperonline.com/"
+_SO_PAGES = """\
+24v-2000rpm-0-062nm-13w-0-91a-round-%D1%8442x43mm-brushless-dc-motor-42blr43-24-01
+24v-4000rpm-0-0625nm-26w-1-8a-42x42x40mm-brushless-dc-motor-42bls40-24-01
+24v-4000rpm-0-125nm-52-5w-3-4a-42x42x60mm-brushless-dc-motor-42bls60-24-01
+24v-3000rpm-0-08nm-25w-1-80a-42x42x46mm-brushless-dc-motor-42bsa46-24-01
+24v-3000rpm-0-16nm-50w-3-30a-42x42x62mm-brushless-dc-motor-42bsa62-24-01
+36v-3000rpm-0-16nm-50w-2-20a-42x42x62mm-brushless-dc-motor-42bsa62-36-01
+24v-3000rpm-0-24nm-75w-4-80a-42x42x78mm-brushless-dc-motor-42bsa78-24-01
+48v-3000rpm-0-24nm-75w-2-40a-42x42x78mm-brushless-dc-motor-42bsa78-48-01
+24v-3000rpm-0-25nm-79w-4-70a-42x42x101mm-brushless-dc-motor-42bsb101-24-01
+48v-3000rpm-0-25nm-79w-2-30a-42x42x101mm-brushless-dc-motor-42bsb101-48-01
+24v-3000rpm-0-063nm-20w-1-20a-42x42x41mm-brushless-dc-motor-42bsb41-24-01
+24v-3000rpm-0-125nm-39w-2-30a-42x42x61mm-brushless-dc-motor-42bsb61-24-01
+48v-3000rpm-0-125nm-39w-1-20a-42x42x61mm-brushless-dc-motor-42bsb61-48-01
+24v-3000rpm-0-19nm-60w-3-60a-42x42x81mm-brushless-dc-motor-42bsb81-24-01
+48v-3000rpm-0-19nm-60w-1-80a-42x42x81mm-brushless-dc-motor-42bsb81-48-01
+24v-3000rpm-0-04nm-13w-1-00a-42x43mm-brushless-dc-motor-42bya43-24-01
+24v-3000rpm-0-08nm-25w-1-80a-42x51mm-brushless-dc-motor-42bya51-24-01
+24v-3000rpm-0-16nm-50w-3-30a-42x73mm-brushless-dc-motor-42bya73-24-01
+12v-3000rpm-0-16nm-50w-5-90a-57x57x53-5mm-brushless-dc-motor-57bya54-12-01
+24v-3000rpm-0-16nm-50w-2-90a-57x57x53-5mm-brushless-dc-motor-57bya54-24-01
+24v-3000rpm-0-32nm-101w-5-70a-57x57x73-5mm-brushless-dc-motor-57bya74-24-01
+36v-3000rpm-0-32nm-101w-3-80a-57x73-5mm-brushless-dc-motor-57bya74-36-01
+36v-3000rpm-0-45nm-141w-5-40a-57x57x93-5mm-brushless-dc-motor-57bya94-36-01
+48v-3000rpm-0-45nm-141w-4-00a-57x57x93-5mm-brushless-dc-motor-57bya94-48-01
+48v-3000rpm-0-6nm-188w-5-40a-57x57x113-5mm-brushless-dc-motor-57bya114-48-01
+48v-3000rpm-0-57nm-179w-5-10a-57x57x113-5mm-brushless-dc-motor-57byb114-48-01
+12v-3000rpm-0-16nm-50w-6-70a-57x57x53-5mm-brushless-dc-motor-57byb54-12-01
+24v-3000rpm-0-16nm-50w-3-10a-57x57x53-5mm-brushless-dc-motor-57byb54-24-01
+24v-3000rpm-0-29nm-91w-5-20a-57x57x73-5mm-brushless-dc-motor-57byb74-24-01
+36v-3000rpm-0-29nm-91w-3-50a-57x57x73-5mm-brushless-dc-motor-57byb74-36-01
+36v-3000rpm-0-41nm-129w-4-90a-57x57x93-5mm-brushless-dc-motor-57byb94-36-01
+48v-3000rpm-0-41nm-129w-3-70a-57x57x93-5mm-brushless-dc-motor-57byb94-48-01
+36v-4000rpm-0-11nm-46w-2-0a-%D1%8457x49mm-brushless-dc-motor-57blr50-36-01
+24v-3500rpm-0-47nm-172w-10-4a-57x69mm-brushless-dc-motor-57blr70-24-02
+36v-4300rpm-0-22nm-99w-4-2a-%D1%8457x69mm-brushless-dc-motor-57blr70-36-01
+36v-4000rpm-0-44nm-184w-7-3a-%D1%8457x109mm-brushless-dc-motor-57blr110-36-01
+24v-4000rpm-0-16nm-67w-4-1a-%D1%8457x53-5mm-brushless-dc-motor-57bly54-24-01
+36v-3000rpm-0-6nm-188w-7-20a-57x57x100mm-brushless-dc-motor-57bsa100-36-01
+48v-3000rpm-0-6nm-188w-5-40a-57x57x100mm-brushless-dc-motor-57bsa100-48-01
+24v-3000rpm-0-2nm-63w-3-60a-57x57x58mm-brushless-dc-motor-57bsa58-24-01
+36v-3000rpm-0-4nm-126w-4-80a-57x57x79mm-brushless-dc-motor-57bsa79-36-01
+36v-3000rpm-0-6nm-188w-7-20a-57x57x116mm-brushless-dc-motor-57bsd116-36-01
+48v-3000rpm-0-6nm-188w-5-40a-57x57x116mm-brushless-dc-motor-57bsd116-48-01
+24v-3000rpm-0-3nm-94w-5-40a-57x57x76mm-brushless-dc-motor-57bsd76-24-01
+36v-3000rpm-0-3nm-94w-3-60a-57x57x76mm-brushless-dc-motor-57bsd76-36-01
+36v-3000rpm-0-45nm-141w-5-40a-57x57x96mm-brushless-dc-motor-57bsd96-36-01
+24v-3000rpm-0-35nm-110w-6-20a-86x86x70mm-brushless-dc-motor-86bsa70-24-01
+48v-3000rpm-1-4nm-440w-11-70a-86x86x108mm-brushless-dc-motor-86bsa108-48-01
+48v-3000rpm-2-1nm-660w-17-10a-86x86x135mm-brushless-dc-motor-86bsa135-48-01
+nema-23-integrated-easy-servo-motor-90w-3000rpm-0-3nm-42-49oz-in-20-50vdc-brushless-dc-servo-motor-isv57t-090
+nema-23-integrated-easy-servo-motor-180w-3000rpm-0-6nm-84-98oz-in-20-50vdc-brushless-dc-servo-motor-isv57t-180
+nema-23-integrated-easy-servo-motor-90w-3000rpm-0-3nm-42-49oz-in-20-50vdc-servo-motor-short-shaft-isv57t-090s
+nema-23-integrated-easy-servo-motor-130w-3000rpm-0-45nm-63-73oz-in-20-50vdc-servo-motor-short-shaft-isv57t-130s
+nema-23-integrated-easy-servo-motor-180w-3000rpm-0-6nm-84-98oz-in-20-50vdc-servo-motor-short-shaft-isv57t-180s
+ids-series-400w-canopen-rs485-pulse-integrated-dc-servo-motor-1-27nm-179-85oz-in-17-bit-absolute-encoder-ids-c60ap-48v400w
+ids-series-400w-ethercat-integrated-dc-servo-motor-1-27nm-179-85oz-in-17-bit-absolute-encoder-ip54-ids-ec60ap-48v400w
+a6-series-100w-ethercat-ac-servo-motor-kit-3000rpm-0-32nm-17-bit-absolute-encoder-ip67-a6-ec100l2a1-m17
+a6-series-400w-ethercat-ac-servo-motor-kit-3000rpm-1-27nm-17-bit-absolute-encoder-ip67-a6-ec400h2a1-m17
+a6-series-750w-ethercat-ac-servo-motor-kit-3000rpm-2-39nm-17-bit-absolute-encoder-ip67-a6-ec750h2a1-m17
+a6-series-1000w-ethercat-ac-servo-motor-kit-3000rpm-3-18nm-17-bit-absolute-encoder-ip67-a6-ec1000h2a1-m17
+a6-series-1500w-ethercat-ac-servo-motor-kit-3000rpm-4-78nm-17-bit-absolute-encoder-ip67-a6-ec1500h2a1-m17
+a6h-series-850w-ethercat-ac-servo-motor-kit-1500rpm-5-39nm-17-bit-absolute-encoder-ip67-a6h-ec850h2a1-m17
+a6h-series-1300w-ethercat-ac-servo-motor-kit-1500rpm-8-34nm-17-bit-absolute-encoder-ip67-a6h-ec1300h2a1-m17
+a6h-series-1800w-ethercat-ac-servo-motor-kit-1500rpm-11-50nm-17-bit-absolute-encoder-ip67-a6h-ec1800h3a1-m17
+a6-series-2000w-ethercat-ac-servo-motor-kit-3000rpm-6-37nm-17-bit-absolute-encoder-ip67-a6-ec2000h3a1-m17
+a6-series-2500w-ethercat-ac-servo-motor-kit-3000rpm-7-96nm-17-bit-absolute-encoder-ip67-a6-ec2500h3a1-m17
+a6h-series-2900w-ethercat-ac-servo-motor-kit-1500rpm-18-60nm-17-bit-absolute-encoder-ip67-a6h-ec2900h3a1-m17
+dsy-series-100w-canopen-dc-servo-motor-24-70vdc-0-318nm-3000rpm-17-bit-incremental-encoder-ip65-dsy-c100l2a2-m17s
+dsy-series-200w-canopen-dc-servo-motor-24-70vdc-0-637nm-3000rpm-17-bit-incremental-encoder-ip65-dsy-c200l2a2-m17s
+dsy-series-400w-canopen-dc-servo-motor-24-70vdc-1-27nm-3000rpm-17-bit-incremental-encoder-ip65-dsy-c400l2a2-m17s
+dsy-series-750w-canopen-dc-servo-motor-24-70vdc-2-39nm-3000rpm-17-bit-incremental-encoder-ip65-dsy-c750l2a2-m17s
+dsy-series-1000w-canopen-dc-servo-motor-24-70vdc-3-20nm-3000rpm-17-bit-incremental-encoder-ip65-dsy-c1000l2a2-m17s
+t6-series-400w-ac-servo-motor-kit-3000rpm-1-27nm-23-bit-encoder-ip67-t6-rs400h2a1-m23
+t6-series-750w-ac-servo-motor-kit-3000rpm-2-39nm-23-bit-encoder-ip67-t6-rs750h2a1-m23
+t6-series-1000w-ac-servo-motor-kit-3000rpm-3-18nm-23-bit-encoder-ip67-t6-rs1000h2a1-m23
+t6-series-400w-ac-servo-motor-kit-3000rpm-1-27nm-17-bit-encoder-ip65-t6-rs400h2a3-m17s
+t6-series-750w-ac-servo-motor-kit-3000rpm-2-39nm-17-bit-encoder-ip65-t6-rs750h2a3-m17s
+t6-series-1000w-ac-servo-motor-kit-3000rpm-3-19nm-17-bit-encoder-ip65-t6-rs1000h2a3-m17s
+"""
+
+
+def _so_page(model: str) -> str:
+    hits = [s for s in _SO_PAGES.split() if s.endswith("-" + model.lower())]
+    assert len(hits) == 1, (model, hits)
+    return _SO_SITE + hits[0]
+
+
 def _so_bldc(line: str) -> "BLDC":
     model, v, a, w, rpm, nm, body_len, frame, form, d, out = line.split(",")
     src = f"StepperOnline {model} product page, Specifications (read 2026-12-14)"
@@ -751,7 +865,7 @@ def _so_bldc(line: str) -> "BLDC":
                   note={"D": "flat depth not on the page", "K": "key size not on the page"}.get(form, ""))
     return BLDC(model.lower(), f"{label} StepperOnline {model}, {v} V", None, None, float(a), None, None,
                 None, src, face=face, output=shaft, volts=float(v), rated_nm=float(nm), rated_rpm=float(rpm),
-                rated_w=float(w))
+                rated_w=float(w), datasheet=_so_page(model))
 
 
 BLDCS: list = [_so_bldc(line) for line in _SO_BLDC_ROWS.splitlines() if line]
@@ -811,11 +925,48 @@ def _so_servo(line: str) -> "BLDC":
                 None, float(pnm) if pnm else None, float(prpm), src, family="Servo", face=face,
                 volts=float(v) if v else None, rated_nm=float(nm), rated_rpm=float(rpm), rated_w=float(w),
                 supply=supply, shaft=f"{float(d):g} mm",
-                note="; ".join(notes))
+                note="; ".join(notes), datasheet=_so_page(model))
 
 
 SO_SERVOS: list = [_so_servo(line) for line in _SO_SERVO_ROWS.splitlines() if line]
-MOTORS = {m.id: m for m in DC_MOTORS + STEPPERS + SERVOS + BLDCS + SO_SERVOS}
+# MAD Components' 5010 EEE V2.0, an outrunner: the motor in Berkeley Humanoid Lite's 5010 actuator
+# (MotorMount's request, the owner's D-36). One entry, its KVs in the note (the owner's "mad q1 a").
+# Its base (stator) face mounts it; the Ø56 can beyond is the rotor and turns. Every figure is MAD's
+# drawing MAD-5010-EEE-02.jpg or its product page (both read 2026-12-14); nothing is estimated.
+_MAD_5010 = ("MAD Components 5010 EEE V2.0: drawing MAD-5010-EEE-02.jpg and product page "
+             "mad-motor.com/products/mad-components-5010-eee (read 2026-12-14)")
+# The owner's words (D-36), shown under the source line (the owner's "mad q2 a").
+MAD_5010_WARNING = ("5010 is a size class, not a standard part: other makers' 5010 motors have different "
+                    "screw patterns, shafts and sizes. This is MAD's 5010 EEE, as used in Berkeley Humanoid "
+                    "Lite. For any other 5010, measure your motor and use Custom.")
+OUTRUNNERS: list = [
+    BLDC("mad-5010-eee-v2", "MAD 5010 EEE V2.0", None, None, None, None, None, None, _MAD_5010,
+         face=Face(
+             patterns=(HolePattern("M3", 4, "circle", 25.0, start_deg=45.0, hole="tapped", complete=True,
+                                   note="thread depth not printed"),
+                       HolePattern("M3", 4, "circle", 30.0, start_deg=0.0, hole="tapped", complete=True,
+                                   note="thread depth not printed")),
+             mount="stator_face", body="round", body_size=56.0, body_len=27.9,
+             keepouts=(Keepout(0.0, 0.0, why="the shaft end and its E-clip stand 1.3 mm proud of the base; "
+                                             "their diameter isn't printed"),),
+             cable=CableExit(225.0, note="about 225°, as drawn (not dimensioned); 150 mm of 16 AWG silicone leads"),
+             source=_MAD_5010,
+             note="no pilot; 2 more holes are drawn on about Ø18 at 90° and 270°, not dimensioned and not in "
+                  "the page's Motor Mounting Holes (their size and purpose aren't printed); the page's "
+                  "Motor Size D:56 × 32.7 is 3.5 + 27.9 + 1.3"),
+         output=RotorFace(
+             patterns=(HolePattern("M3", 2, "circle", 12.0, start_deg=0.0, hole="tapped", complete=True),
+                       HolePattern("M3", 2, "circle", 18.0, start_deg=90.0, hole="tapped", complete=True)),
+             stub=Shaft("round", d=4.0, out=(3.5, 3.5), source=_MAD_5010,
+                        note="past the bell's front; the shaft is 5 mm inside (the page's \"IN: 5 mm\")"),
+             od=56.0, source=_MAD_5010, note="the prop adapter: 2 × Ø3.2 on Ø12"),
+         mass_g=162.0,
+         note="KV 110, 200, 240, 310 or 370 (one motor, five windings); 14 pole pairs; 685ZZ + 695ZZ "
+              "bearings; for 6S, 8S or 12S. MAD prints no torque or current.",
+         warning=MAD_5010_WARNING,
+         datasheet="https://mad-motor.com/products/mad-components-5010-eee"),   # the owner's link (D-38)
+]
+MOTORS = {m.id: m for m in DC_MOTORS + STEPPERS + SERVOS + BLDCS + SO_SERVOS + OUTRUNNERS}
 
 
 def get(motor_id: str):
