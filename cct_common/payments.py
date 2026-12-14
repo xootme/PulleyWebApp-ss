@@ -833,7 +833,7 @@ def register_payment_routes(app, accounts, *, packs=None,
     def buy_page():
         acct = current_account_id()
         from .measure import page_tag      # the GA4 tag while analytics_tag is on (0.62.0)
-        head = ("<!doctype html><html><head><meta charset='utf-8'>"
+        head = ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
                 f"<title>Buy tokens — {html.escape(app_name)}</title>{page_tag()}<style>"
                 "body{font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;"

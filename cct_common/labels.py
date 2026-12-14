@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import math
 
+from .numbers import decimal_text
+
 # A card's settings, as most apps' pages word them; the part's name goes in
 # front ("Sun Bore Shape"). Planetary's table (0.31.0); an app's own wording
 # overrides it.
@@ -55,12 +57,18 @@ CARD_LABELS = {
     "spline_ring_top": ("Retaining ring, outer face", ""), "spline_ring_bottom": ("Retaining ring, inner face", ""),
     "spline_cb_top": ("Make counterbore", ""), "spline_cb_bottom": ("Make counterbore, inner face", ""),
     "spline_washer": ("Splined washer under the ring", ""), "spline_show_shaft": ("Show sample shaft", ""),
+    "spline_square_preset": ("Stock", ""), "spline_corner_r": ("Corner Radius", "mm"),     # 0.93.0, square
+    "spline_relief": ("Corner relief", ""),
     "hub": ("Hub", ""), "hub_d": ("Hub OD", "mm"), "hub_len": ("Hub Height", "mm"),
     "hub_retention": ("Retention Method", ""), "hub_screw_size": ("Set Screw Size", ""),
     "hub_screw_hold": ("Retention Method", ""), "hub_screw_count": ("Number of Screws", ""),
     "hub_screw_hole_dia": ("Hole ⌀", "mm"), "hub_pins": ("Hub Pins", ""), "hub_pin_d": ("Hub Pin Dia.", "mm"),
     "hub_pin_fit": ("Hub Pin Hole vs Pin", "mm"),
 }
+# 0.93.0: where a square bar's page words a shared setting its own way, as a
+# Labels variant ("square"): Labels(..., variants=SPLINE_VARIANTS).
+SPLINE_VARIANTS = {"spline_af": {"square": ("Square Across Flats", "mm")},
+                   "spline_series": {"square": ("Stock", "")}}
 TIGHT_UNITS = ("°", "%")            # written against the number: "45°", "92%"
 
 
@@ -150,7 +158,7 @@ class Labels:
         (blank when it's blank: automatic), else the nearest limit."""
         text = "" if raw is None else str(raw).strip()
         try:
-            v = float(text)
+            v = float(decimal_text(text))      # "5,5" is 5.5, as on the page (0.96.1)
             if not math.isfinite(v):
                 raise ValueError(text)
         except ValueError:

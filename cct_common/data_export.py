@@ -67,7 +67,7 @@ account.json            your account: email, sign-in methods, balance, when unus
 designs/                each saved design: <id>.json (tool, name, settings, bookmark, note) and its picture
 share_links.json        the links you made to share a design, and how often each was opened
 referrals.json          the accounts made from your links: when, and the tokens each earned you
-printer_settings.json   your units and 3D Printer Compensation
+printer_settings.json   your units and 3D Printer Compensation, and where your designs are saved
 token_history.csv/json  every change to your tokens, in plain words
 orders.json             each purchase of tokens
 receipts/               each receipt and credit note as issued; billing.json, your company name and tax ID
@@ -218,7 +218,12 @@ class DataExport:
                     "this_account_came_from_a_share_link":
                         {"tool": came[0]["app"], "made": _iso(came[0]["created_at"])} if came else None})
 
-            put("printer_settings.json", PrinterSettings(tokens.path).get(acct))
+            prefs = PrinterSettings(tokens.path).get(acct)
+            from .save_to import SaveTo                          # 0.94.0: once chosen, setting on or off
+            chosen = SaveTo(tokens.path).get(acct)
+            if chosen:
+                prefs["save_designs_to"] = chosen
+            put("printer_settings.json", prefs)
 
             history = list(reversed(tokens.history(acct, limit=1_000_000)))
             from .account_page import _orders

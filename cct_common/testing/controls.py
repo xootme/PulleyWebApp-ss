@@ -467,17 +467,105 @@ def read_caught(path):
     return got if isinstance(got, dict) and got.get("by") is not None else None
 
 
+STOP_WAIT = 30          # seconds _stop waits for a stopped tree's processes to be gone (0.95.1)
+
+
+def descendants(procs, root, created) -> list:
+    """`root` and every process under it, from `procs` ((pid, parent pid)
+    pairs, a snapshot's): a child only when `created` (pid -> start time) has
+    it starting no earlier than its parent, so a process whose parent pid was
+    reused by one of ours (its real parent long gone) stays out (0.95.1)."""
+    kids = {}
+    for pid, ppid in procs:
+        if pid != ppid:
+            kids.setdefault(ppid, []).append(pid)
+    out, todo = [], [root]
+    while todo:
+        p = todo.pop()
+        if p in out:
+            continue
+        out.append(p)
+        todo.extend(c for c in kids.get(p, ()) if c in created and p in created and created[c] >= created[p])
+    return out
+
+
+def _win_handles(root):
+    """Windows: SYNCHRONIZE handles on `root` and its descendants, taken
+    before the stop so a reused pid can't stand in for one of them."""
+    import ctypes
+    import ctypes.wintypes as W
+
+    class PE(ctypes.Structure):
+        _fields_ = [("dwSize", W.DWORD), ("cntUsage", W.DWORD), ("th32ProcessID", W.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", W.DWORD), ("cntThreads", W.DWORD),
+                    ("th32ParentProcessID", W.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", W.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = W.HANDLE
+    k32.OpenProcess.restype = W.HANDLE
+    k32.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [W.HANDLE, ctypes.POINTER(PE)]
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    k32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    k32.GetProcessTimes.argtypes = [W.HANDLE] + [ctypes.POINTER(W.FILETIME)] * 4
+    snap = k32.CreateToolhelp32Snapshot(2, 0)                    # TH32CS_SNAPPROCESS
+    if not snap or snap == W.HANDLE(-1).value:
+        return k32, {}
+    procs, e = [], PE()
+    e.dwSize = ctypes.sizeof(PE)
+    try:
+        ok = k32.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            procs.append((e.th32ProcessID, e.th32ParentProcessID))
+            ok = k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k32.CloseHandle(snap)
+    kids = {}
+    for pid, ppid in procs:
+        kids.setdefault(ppid, []).append(pid)
+    handles, created, todo = {}, {}, [root]
+    while todo:                                     # open only the tree's candidates, root down
+        p = todo.pop()
+        if p in handles:
+            continue
+        h = k32.OpenProcess(0x00100000 | 0x1000, False, p)       # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+        if not h:
+            continue
+        t = [W.FILETIME() for _ in range(4)]
+        if not k32.GetProcessTimes(h, *(ctypes.byref(x) for x in t)):
+            k32.CloseHandle(h)
+            continue
+        handles[p], created[p] = h, (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+        todo.extend(kids.get(p, ()))
+    keep = set(descendants(procs, root, created))
+    for p in [p for p in handles if p not in keep]:
+        k32.CloseHandle(handles.pop(p))
+    return k32, handles
+
+
 def _stop(proc):
     """The command and every process it started: the whole tree, a server a
-    test started included (taskkill /T; on POSIX its session's group)."""
+    test started included (taskkill /T; on POSIX its session's group). On
+    Windows it returns once each of them is gone, not just the command: a
+    worker still being torn down holds the lane as its working folder
+    (WinError 32; the night of 2026-12-09), however dead it reads."""
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
-    else:
-        import signal
+        k32, held = _win_handles(proc.pid)
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            proc.wait()
+            end = time.monotonic() + STOP_WAIT
+            for h in held.values():
+                k32.WaitForSingleObject(h, max(0, int((end - time.monotonic()) * 1000)))
+        finally:
+            for h in held.values():
+                k32.CloseHandle(h)
+        return
+    import signal
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
     proc.wait()
 
 

@@ -115,6 +115,10 @@ class Gateway:
 
     def _call(self, app: str, method: str, path: str, body: dict | None = None) -> dict:
         status, _h, data = self.http(method, self._url(app, path), body, self._headers())
+        return self._answer(app, status, data)
+
+    @staticmethod
+    def _answer(app: str, status: int, data: bytes):
         try:
             payload = json.loads(data or b"{}")
         except ValueError:
@@ -142,9 +146,18 @@ class Gateway:
 
     def check(self, app: str, params: dict) -> dict:
         # fixes beside fix (0.58.0) even from an app on an older cct_common
+        # 0.98.0: include_svg goes beside the params, which an app on an older
+        # cct_common ignores (it would refuse an unknown parameter); its SVG is
+        # left out here too.
+        from .agent_api import leave_out_svg, take_include_svg, INCLUDE_SVG
         from .autofix import agent_fixes
-        out = self._call(app, "POST", "/api/v1/check", {"params": params})
-        return agent_fixes(out) if isinstance(out, dict) else out
+        params, want = take_include_svg(params)
+        body = {"params": params, **({INCLUDE_SVG: True} if want else {})}
+        out = self._call(app, "POST", "/api/v1/check", body)
+        if not isinstance(out, dict):
+            return out
+        out = agent_fixes(out)
+        return out if want else leave_out_svg(out)
 
     def quote(self, app: str, params: dict, formats: list | None = None) -> dict:
         q = self._call(app, "POST", "/api/v1/quote", {"params": params, "formats": formats})
@@ -251,6 +264,110 @@ class Gateway:
         d = self._call(app, "GET", "/api/account")
         return {"email": d.get("email"), "balance": d.get("balance")}
 
+    # ── an app's own tools (cct_common.agent_tools, 0.96.0) ──────────────
+    def tool_list(self, app: str, etag: str | None = None):
+        """(status, etag, listing): the app's GET /api/v1/tools; 304 (listing
+        None) when its ETag is still `etag`."""
+        status, headers, data = self.http("GET", self._url(app, "/api/v1/tools"), None,
+                                          {"If-None-Match": etag} if etag else {})
+        h = {k.lower(): v for k, v in (headers or {}).items()}
+        if status == 304:
+            return 304, h.get("etag") or etag, None
+        if status >= 400:
+            raise GatewayError(f"{app}: HTTP {status} listing its tools")
+        try:
+            listing = json.loads(data or b"")
+        except ValueError:
+            raise GatewayError(f"{app}: its tool list isn't JSON") from None
+        if not isinstance(listing, dict) or not isinstance(listing.get("tools"), list):
+            raise GatewayError(f"{app}: its tool list has no tools")
+        return status, h.get("etag"), listing
+
+    def call_tool(self, app: str, name: str, arguments: dict | None):
+        """One of the app's own tools, for this gateway's caller: at most
+        MAX_IN sent and MAX_OUT taken (agent_tools), else too_large."""
+        from urllib.parse import quote
+        from .agent_tools import MAX_IN, MAX_OUT, TEXTS
+        body = {"arguments": arguments if arguments is not None else {}}
+        if len(json.dumps(body).encode()) > MAX_IN:
+            raise GatewayError(f"{app}: {TEXTS['too_large_in'].format(mb=MAX_IN // 2**20)} [too_large]")
+        status, _h, data = self.http("POST", self._url(app, "/api/v1/tools/" + quote(name, safe="")),
+                                     body, self._headers())
+        if len(data or b"") > MAX_OUT:
+            raise GatewayError(f"{app}: {TEXTS['too_large_out'].format(mb=MAX_OUT // 2**20)} [too_large]")
+        return self._answer(app, status, data)
+
+
+class AppTools:
+    """An app's own tools (cct_common.agent_tools) as the gateway serves them
+    at /mcp/<name> (0.96.0, the design agreed with PCBImporter 2026-11-27):
+    its list fetched again every TTL_S, cheaply (If-None-Match: a 304 keeps
+    it), so a deploy of the app changes its tools without a gateway restart.
+    An app that can't be reached keeps the list it had; with none yet, it is
+    asked again every RETRY_S, on the next call, so the endpoint comes up
+    without it and fills in when it answers."""
+    TTL_S = 300.0
+    RETRY_S = 15.0
+
+    def __init__(self, gateway: "Gateway", app: str, clock=None):
+        import threading
+        import time as _time
+        self.gateway, self.app = gateway, app
+        self.clock = clock or _time.monotonic
+        self.tools: list | None = None
+        self.instructions = ""
+        self.title = ""
+        self.etag: str | None = None
+        self.fetched_at: float | None = None
+        self.error = ""
+        self._lock = threading.Lock()
+
+    def refresh(self, force: bool = False) -> None:
+        with self._lock:
+            now = self.clock()
+            due = self.TTL_S if self.tools is not None else self.RETRY_S
+            if not force and self.fetched_at is not None and now - self.fetched_at < due:
+                return
+            self.fetched_at = now
+            try:
+                status, etag, listing = self.gateway.tool_list(self.app, self.etag if self.tools is not None else None)
+            except GatewayError as e:
+                self.error = str(e)
+                return
+            self.error = ""
+            if status == 304:
+                return
+            tools = [t for t in listing["tools"] if isinstance(t, dict) and t.get("name")]
+            self.tools, self.etag = tools, etag
+            self.instructions = str(listing.get("instructions") or "")
+            self.title = str(listing.get("title") or "")
+
+    def listed(self) -> list:
+        """The tools, fetched if due; GatewayError if there are none yet."""
+        self.refresh()
+        if self.tools is None:
+            raise GatewayError(TEXTS_GATEWAY["unreachable"])
+        return self.tools
+
+    def get(self, name: str) -> dict | None:
+        """A tool from the list in hand (no fetch)."""
+        return next((t for t in self.tools or [] if t.get("name") == name), None)
+
+    def start(self):
+        """The first fetch, in the background: the gateway's start never
+        waits for the app. The thread."""
+        import threading
+        t = threading.Thread(target=self.refresh, kwargs={"force": True}, daemon=True,
+                             name=f"cct-tools-{self.app}")
+        t.start()
+        return t
+
+
+# The gateway's own words for an app's tool set (the owner, 2026-12-12: "approve 0.96 words").
+TEXTS_GATEWAY = {
+    "unreachable": "These tools can't be reached right now. Try again in a minute.",
+}
+
 
 def _filename(disposition: str, fallback: str) -> str:
     m = re.search(r'filename="?([^";]+)"?', disposition or "")
@@ -339,7 +456,10 @@ def build_server(gateway: Gateway, *, hosted: bool = False, provider=None, auth=
 
     @server.tool(**reads("Check a design"), description="Check a design: dimensions, spec warnings, and an Auto-fix — "
                              "fix is the suggested change; fixes lists up to three alternatives "
-                             "(fix first): pick one, put its set into the params, check again.")
+                             "(fix first): pick one, put its set into the params, check again. "
+                             # the owner's words ("svg words ok", 2026-12-13)
+                             "Drawings (SVG) are left out and listed in omitted; add include_svg: true "
+                             "to the params to get them.")
     def check(app: str, params: dict) -> dict:
         return run("check", app, params)
 
@@ -378,11 +498,79 @@ def build_server(gateway: Gateway, *, hosted: bool = False, provider=None, auth=
     return server
 
 
+def build_tools_server(tools: AppTools, *, name: str, provider=None, auth=None, token=None):
+    """An app's own tools as an MCP server (hosted: provider and auth; the
+    caller's token from the OAuth context, or token() for tests). Its list is
+    the app's, fetched as AppTools says; each call goes to the app's
+    POST /api/v1/tools/<name> for the caller. Nothing here knows a tool."""
+    import anyio
+    from mcp.server.mcpserver import MCPServer
+    from mcp.shared.exceptions import MCPError
+    from mcp.types import INTERNAL_ERROR, CallToolResult, Icon, TextContent, ToolAnnotations
+    from mcp.types import Tool as MCPTool
+    from . import __version__
+
+    def caller_token():
+        if token is not None:
+            return token()
+        from mcp.server.auth.middleware.auth_context import get_access_token
+        tok = get_access_token()
+        return tok.token if tok else None
+
+    class ToolsServer(MCPServer):
+        async def list_tools(self):
+            try:
+                listed = await anyio.to_thread.run_sync(tools.listed)
+            except GatewayError as e:
+                raise MCPError(code=INTERNAL_ERROR, message=str(e)) from None
+            out = []
+            for t in listed:
+                a = t.get("annotations") or {}
+                out.append(MCPTool(name=t["name"], title=t.get("title"), description=t.get("description"),
+                                   input_schema=t.get("inputSchema") or {"type": "object", "properties": {}},
+                                   annotations=ToolAnnotations.model_validate(a) if a else None))
+            return out
+
+        def _tool_input_schema(self, tool_name: str):
+            t = tools.get(tool_name)
+            return t.get("inputSchema") if t else None
+
+        async def call_tool(self, tool_name, arguments, context=None):
+            gw = tools.gateway.with_token(caller_token())
+            try:
+                result = await anyio.to_thread.run_sync(gw.call_tool, tools.app, tool_name, arguments)
+            except GatewayError as e:
+                return CallToolResult(content=[TextContent(type="text", text=str(e))], is_error=True)
+            return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
+                                  structured_content=result if isinstance(result, dict) else None)
+
+    kw = {"auth_server_provider": provider, "auth": auth} if provider is not None else {}
+    server = ToolsServer(name=f"cct-{name}", title="CheapCADTools", version=__version__, subscriptions=False,
+                         website_url="https://cheapcadtools.com/ai/",
+                         icons=[Icon(src="https://cheapcadtools.com/assets/img/brand/icon-512.png",
+                                     mime_type="image/png", sizes=["512x512"])], **kw)
+    # initialize's instructions are the app's, as last fetched: read when
+    # asked, not fixed at start (the app may not have answered yet).
+    low = server._lowlevel_server
+
+    class _Live(type(low)):
+        @property
+        def instructions(self):
+            return tools.instructions or None
+
+        @instructions.setter
+        def instructions(self, value):
+            pass
+
+    low.__class__ = _Live
+    return server
+
+
 GEMINI_PATH = "/mcp/gemini/v1"
 
 
 def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None, gemini_snapshot=None,
-                     approval_url=None):
+                     approval_url=None, tool_apps: dict | None = None):
     """The online gateway as an ASGI app: MCP at /mcp (streamable HTTP,
     stateless, so any Cloud Run instance can answer any request), OAuth at
     the site's root (/.well-known/…, /authorize, /token, /register, /revoke)
@@ -390,7 +578,10 @@ def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None, ge
     is the apps' own (DATABASE_URL), where the approval page records the
     person's decision. gemini_snapshot (a cct_common.gemini_tools snapshot,
     or its file) adds the Gemini app's fixed tools at GEMINI_PATH, signed in
-    the same way; /mcp is the same with or without it."""
+    the same way; /mcp is the same with or without it. tool_apps ({name:
+    url}, CCT_TOOL_APPS) adds each app's own tools (cct_common.agent_tools)
+    at /mcp/<name>, signed in the same way (0.96.0: /mcp/pcb, PCB Importer's
+    AI Assist); /mcp keeps its six tools whatever they are."""
     from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
     from .accounts import AccountStore
     from .mcp_oauth import SCOPE, CCTOAuthProvider, OAuthStore, token_route
@@ -424,6 +615,7 @@ def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None, ge
     if gemini_snapshot is not None:
         gemini_names = _mount_gemini(app, gemini_snapshot, Gateway(apps, http=http, local=False), provider,
                                      site, security)
+    tool_paths = _mount_tool_apps(app, tool_apps or {}, http, provider, site, security)
     # Ours ahead of the SDK's /revoke (still the one the metadata advertises):
     # see CCTOAuthProvider.revoke for why the SDK's can't revoke our tokens.
     from starlette.routing import Route
@@ -432,15 +624,47 @@ def build_hosted_app(apps: dict, database_url: str, site_url: str, http=None, ge
     # refusal logged with why (mcp_oauth.token_authenticator, 0.56.7: Glama's 401).
     app.router.routes.insert(0, token_route(provider))
     app.router.routes.insert(0, Route("/mcp/api/health", _health, methods=["GET"]))
+    # 0.92.1, the owner's "neon r1 go": connection upkeep reads no database.
+    from .mcp_oauth import upkeep_asgi
+    inner = upkeep_asgi(app, ["/mcp"] + ([GEMINI_PATH] if gemini_snapshot is not None else []) + tool_paths)
     # What the gateway spends its billed time on (the admin page's Server use tab).
     from .security_headers import nosniff_asgi          # 0.71.2: on every response, the 401s too
     from .server_use import ServerUseStore, Tracker, _Who, server_use_asgi, service_name, tool_name
     if os.environ.get("CCT_SERVER_USE", "1") == "0":
-        return nosniff_asgi(app)
+        return nosniff_asgi(inner)
     tracker = Tracker(ServerUseStore(database_url), service_name("mcp"), tool_name("mcp"))
-    return nosniff_asgi(server_use_asgi(app, tracker, _Who(accounts.tokens), tools=list(apps),
+    who = _Who(accounts.tokens, known=provider.cached_account)    # 0.92.1: the token cache first
+    return nosniff_asgi(server_use_asgi(inner, tracker, who, tools=list(apps) + list(tool_apps or {}),
                                         methods=[t.name for t in server._tool_manager.list_tools()]
                                         + gemini_names))
+
+
+TOOL_APP_NAME = re.compile(r"^[a-z][a-z0-9]{0,30}$")
+RESERVED = ("api", "oauth", "gemini")             # /mcp/api/health, /mcp/oauth/callback, GEMINI_PATH
+
+
+def _mount_tool_apps(app, tool_apps: dict, http, provider, site: str, security) -> list:
+    """Each app's own tools at /mcp/<name> (AppTools, build_tools_server):
+    its own protected-resource metadata, the same OAuth. The paths."""
+    from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+    from .mcp_oauth import SCOPE
+    paths = []
+    for name in tool_apps:
+        if not TOOL_APP_NAME.match(name) or name in RESERVED:
+            raise GatewayError(f"a tool app's name is lower-case letters and digits, not one of "
+                               f"{', '.join(RESERVED)}: not {name!r}")
+        path = f"/mcp/{name}"
+        auth = AuthSettings(
+            issuer_url=site, resource_server_url=f"{site}{path}", service_documentation_url=f"{site}/agents/",
+            client_registration_options=ClientRegistrationOptions(enabled=True, valid_scopes=[SCOPE],
+                                                                  default_scopes=[SCOPE]),
+            revocation_options=RevocationOptions(enabled=True), required_scopes=[SCOPE])
+        tools = AppTools(Gateway(tool_apps, http=http, local=False), name)
+        _mount_server(app, build_tools_server(tools, name=name, provider=provider, auth=auth), path, security,
+                      on_start=tools.start)
+        app.state.tool_apps = {**getattr(app.state, "tool_apps", {}), name: tools}
+        paths.append(path)
+    return paths
 
 
 def _mount_gemini(app, snap, gateway: Gateway, provider, site: str, security) -> list:
@@ -448,7 +672,6 @@ def _mount_gemini(app, snap, gateway: Gateway, provider, site: str, security) ->
     same ASGI app: its own MCP server and protected-resource metadata, the
     same OAuth (the routes already there are kept), its lifespan run with the
     gateway's. The tool names."""
-    from contextlib import asynccontextmanager
     from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
     from mcp.server.mcpserver import MCPServer
     from mcp.types import Icon
@@ -474,9 +697,18 @@ def _mount_gemini(app, snap, gateway: Gateway, provider, site: str, security) ->
         return gateway.with_token(tok.token if tok else None)
 
     names = register_snapshot(server, snap, gw)
-    sub = server.streamable_http_app(streamable_http_path=GEMINI_PATH, stateless_http=True, json_response=True,
+    _mount_server(app, server, GEMINI_PATH, security)
+    return names
+
+
+def _mount_server(app, server, path: str, security, on_start=None) -> None:
+    """Another MCP server at `path` in the gateway's ASGI app: POST only, the
+    routes already there kept (the OAuth ones), its lifespan run inside the
+    gateway's."""
+    from contextlib import asynccontextmanager
+    sub = server.streamable_http_app(streamable_http_path=path, stateless_http=True, json_response=True,
                                      transport_security=security)
-    _post_only(sub, GEMINI_PATH)
+    _post_only(sub, path)
     have = {getattr(r, "path", None) for r in app.router.routes}
     app.router.routes.extend(r for r in sub.router.routes if getattr(r, "path", None) not in have)
     outer, inner = app.router.lifespan_context, sub.router.lifespan_context
@@ -485,10 +717,11 @@ def _mount_gemini(app, snap, gateway: Gateway, provider, site: str, security) ->
     async def both(a):
         async with outer(a):
             async with inner(sub):
+                if on_start is not None:
+                    on_start()
                 yield
 
     app.router.lifespan_context = both
-    return names
 
 
 def _post_only(app, path: str = "/mcp"):
@@ -538,7 +771,9 @@ def main(argv=None):
         sys.exit("the hosted gateway needs DATABASE_URL (the apps' accounts database)")
     import uvicorn
     gemini = os.environ.get("CCT_GEMINI_TOOLS") or None       # the snapshot file, when the Gemini app is on
-    uvicorn.run(build_hosted_app(apps, db, args.site, gemini_snapshot=gemini), host=args.host, port=args.port,
+    tool_apps = parse_apps(os.environ.get("CCT_TOOL_APPS", ""))   # name=url: /mcp/<name> (0.96.0)
+    uvicorn.run(build_hosted_app(apps, db, args.site, gemini_snapshot=gemini, tool_apps=tool_apps),
+                host=args.host, port=args.port,
                 proxy_headers=True, forwarded_allow_ips="*")
 
 

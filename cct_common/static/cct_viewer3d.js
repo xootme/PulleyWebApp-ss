@@ -16,6 +16,24 @@
 // an app whose view differs passes options (canvas, lights, controls, snaps,
 // refit, frameDir, fitMargin, fit, visibleOnly, snapLength; see createViewer) instead of
 // keeping its own frame() and snap().
+//
+// Since 0.98.0 (the owner's "viewer fix go", 2026-12-13; found by Pulley,
+// whose own page fix 6c96bcb this replaces): nothing is drawn while the canvas
+// is hidden or scrolled out of view, and drawing starts again when it's seen;
+// leaving the page for good (not into the back/forward cache) releases the
+// WebGL context at once and stops the loop. On software WebGL (no GPU, the
+// harnesses' Chrome) a heavy design's queued frames held the next page
+// 35-50 s; releasing the context first made it 2 s. viewer.render() draws one
+// frame now, for a page that reads the canvas (a thumbnail) while it's unseen.
+//
+// onDemand (0.98.0, agreed with Pulley): draw only when something changed, not
+// every frame. These draw by themselves: the controls moving (a drag, and the
+// damping settling after it), a resize, frame() and snap(), the scene's
+// children added or removed, and the canvas coming back into view. Anything
+// else the app changes (a material, a mesh's position) asks with
+// viewer.requestRender(); calls in one frame make one draw. onTick still runs
+// every frame, and returning true draws that frame (an animation). Without
+// onDemand, every frame is drawn, as before.
 
 // Preset directions round the model's bounding sphere. A value is a direction,
 // or [direction, up] (Sprocket's). The up axis stays +z: the OrbitControls fix
@@ -56,6 +74,7 @@ export function createViewer(container, {
   visibleOnly = false,       // snap() fits only the visible meshes (Bevel's showOnly, Pulley's drive)
   snapLength = "unit",       // snap()'s direction: "unit", normalised; "asGiven", its length scales
                              // the distance as frameDir's does (Pulley's oblique, 0.35.2)
+  onDemand = false,          // draw only when asked or changed (0.98.0); see above
 } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true,
                                              ...(canvas ? { canvas } : {}) });
@@ -96,11 +115,38 @@ export function createViewer(container, {
     }
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    dirty = true;
   };
+  let dirty = true;                              // onDemand: draw at the next frame
   new ResizeObserver(resize).observe(canvas || container);
   resize();
+  if (typeof controls.addEventListener === "function") {
+    controls.addEventListener("change", () => { dirty = true; });
+  }
+  if (typeof scene.addEventListener === "function") {
+    scene.addEventListener("childadded", () => { dirty = true; });
+    scene.addEventListener("childremoved", () => { dirty = true; });
+  }
 
   let lastRadius = 0, lastFrame = 0, latest = 0;
+
+  // Seen or not (0.98.0): an IntersectionObserver says when the canvas is
+  // hidden (display none, no box) or out of view. Without one, always drawn.
+  let shown = true, gone = false;
+  if (typeof IntersectionObserver === "function") {
+    new IntersectionObserver((entries) => {
+      for (const e of entries) { if (e.isIntersecting && !shown) dirty = true; shown = e.isIntersecting; }
+    }).observe(renderer.domElement);
+  }
+  // Leaving for good: release the context now, not when Chrome gets to it.
+  // A page kept in the back/forward cache (persisted) keeps its view.
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", (e) => {
+      if (e.persisted || gone) return;
+      gone = true;
+      renderer.forceContextLoss();
+    });
+  }
   const snaps = { ...SNAPS, oblique, ...snapOptions };
 
   // What snap() fits `obj` to: { center, radius }, or null when there's nothing to see.
@@ -146,6 +192,7 @@ export function createViewer(container, {
         camera.near = dist / 1000;
         camera.far = dist * 10;
         camera.updateProjectionMatrix();
+        dirty = true;
       }
       lastRadius = radius;
     },
@@ -170,6 +217,17 @@ export function createViewer(container, {
       camera.far = dist * 10;
       camera.updateProjectionMatrix();
       controls.update();
+      dirty = true;
+      return true;
+    },
+
+    // onDemand: draw at the next frame (0.98.0). Calls in one frame make one draw.
+    requestRender() { dirty = true; },
+
+    // Draw one frame now, seen or not (0.98.0): e.g. before reading the canvas.
+    render() {
+      if (gone) return false;
+      renderer.render(scene, camera);
       return true;
     },
 
@@ -180,11 +238,15 @@ export function createViewer(container, {
   };
 
   (function loop(t) {
+    if (gone) return;                            // the page has gone: no more frames
     requestAnimationFrame(loop);
+    if (!shown) { lastFrame = 0; return; }       // unseen: nothing drawn, no time passes
     const dt = lastFrame ? Math.min(0.1, (t - lastFrame) / 1000) : 0;
     lastFrame = t;
-    if (viewer.onTick) viewer.onTick(dt);
-    controls.update();
+    const ticked = viewer.onTick ? viewer.onTick(dt) === true : false;
+    const moved = controls.update() === true;    // three's controls: true while the camera moves
+    if (onDemand && !(dirty || ticked || moved)) return;
+    dirty = false;
     renderer.render(scene, camera);
   })(0);
 

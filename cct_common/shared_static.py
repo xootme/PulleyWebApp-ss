@@ -7,7 +7,7 @@ cct_common itself (0.29.0): static/cct/<name>.
 
 The files live in cct_common/static/ inside the package (tokens.js,
 cct_download.js, cct_units.js, cct_busy.js, cct_theme.css, cct_layout.css,
-cct_viewer3d.js), so an app's ordinary sync brings them, the release hash and
+cct_viewer3d.js, cct_files.js, cct_numbers.js, cct_motors.js, cct_motors_data.js), so an app's ordinary sync brings them, the release hash and
 check_vendored cover them, and nobody copies them by hand. A page asks for
 static/cct/tokens.js: relative, so under /tools/<app>/ it reaches its own
 app; /static/cct/... from a page at the site's root (the pulley app's).

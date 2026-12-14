@@ -29,9 +29,11 @@ action, client) -> count, billed_s, cpu_s, wall_s; a write adds them to what
 is there: no per-request writes. Once a minute each process counts its open
 requests' shares so far and its background CPU, then writes what it holds,
 but only while the database is awake anyway (0.86.0, the owner's "neon
-recs"): this process used it in the last RIDE_S for something else. Neon
-sleeps after 5 quiet minutes and any query wakes it, so the meter never
-keeps it up alone. Held counts are written when they are HOLD_S old, and at
+recs"): this process used it in the last RIDE_S (60 s since 0.92.1) for
+something else. Neon sleeps after 5 quiet minutes and any query wakes it,
+so the meter never keeps it up alone, and its write follows a real use by at
+most a minute. Its session and account lookups ride along the same way
+(_Who, 0.92.1). Held counts are written when they are HOLD_S old, and at
 exit, whatever the database is doing; the admin report may trail by up to
 HOLD_S. A worker killed without an exit (out of memory, gunicorn's timeout)
 loses what it held. The write takes no global lock: each row's upsert adds
@@ -590,10 +592,16 @@ class Request:
 
 class _Who:
     """Session -> (account, kind) and account -> (paid, admin), read-only
-    and remembered for CACHE_S, so tracking adds no write and few reads."""
+    and remembered for CACHE_S, so tracking adds no write and few reads.
 
-    def __init__(self, tokens, clock=time.time):
-        self.tokens, self.clock = tokens, clock
+    Its reads ride along (0.92.1, the owner's "neon r1 go"): only while this
+    process used the database in the last RIDE_S, and not counted as use
+    (sqlite_db.unmarked). While it sleeps, the last answer is kept or the row
+    stays unknown. `known(token)` (the gateway's token cache) answers first,
+    with no read."""
+
+    def __init__(self, tokens, clock=time.time, known=None):
+        self.tokens, self.clock, self.known = tokens, clock, known
         self._sessions: dict = {}
         self._accounts: dict = {}
         self._lock = threading.Lock()
@@ -608,8 +616,12 @@ class _Who:
             hit = cache.get(key)
             if hit and now - hit[0] < CACHE_S:
                 return hit[1]
+        path = getattr(self.tokens, "path", None)
+        if path is None or not sqlite_db.awake(path, RIDE_S):
+            return hit[1] if hit else None             # asleep: no read; not remembered
         try:
-            value = load()
+            with sqlite_db.unmarked():
+                value = load()
         except Exception:
             value = None
         with self._lock:
@@ -621,6 +633,10 @@ class _Who:
     def session(self, token: Optional[str]) -> Optional[dict]:
         if not token or self.tokens is None:
             return None
+        if self.known is not None:
+            account_id = self.known(token)
+            if account_id:
+                return {"account_id": account_id, "kind": "device"}   # only device tokens are cached there
         h = hashlib.sha256(token.encode()).hexdigest()
 
         def load():

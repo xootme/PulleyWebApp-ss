@@ -346,7 +346,7 @@ def _doc(title: str, inner: str, status: int = 200, extra: str = ""):
     from flask import Response
     from .measure import page_tag          # the GA4 tag while analytics_tag is on (0.62.0)
     r = Response(
-        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<meta name='referrer' content='no-referrer'><title>{html.escape(title)}</title>{page_tag()}"
         f"<link rel='stylesheet' href='/static/cct/cct_theme.css'><style>{_CSS}</style>{extra}</head>"

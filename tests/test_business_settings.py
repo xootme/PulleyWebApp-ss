@@ -34,11 +34,11 @@ def _new(state, email):
 
 def test_a_new_signup_gets_the_settings_grant(state):
     first, a = _new(state, 'a@example.com')
-    assert first == 20                                     # today's value, as before
-    settings_for(state.tokens.path).set('signup_grant', 10, by='test')
-    assert _new(state, 'b@example.com')[0] == 10           # the owner's last step
-    assert state.tokens.balance(a) == 20                   # an existing balance is untouched
-    assert _new(state, 'a@example.com') == (20, a)         # signing in again grants nothing
+    assert first == 10                                     # the built-in: 10 since cct_common 0.98.0
+    settings_for(state.tokens.path).set('signup_grant', 7, by='test')
+    assert _new(state, 'b@example.com')[0] == 7            # the setting rules
+    assert state.tokens.balance(a) == 10                   # an existing balance is untouched
+    assert _new(state, 'a@example.com') == (10, a)         # signing in again grants nothing
 
 
 def test_the_other_settings_are_read_where_used(state):
@@ -93,7 +93,7 @@ def test_the_app_passes_no_settings_of_its_own(tmp_path):
                          encoding='utf-8', timeout=180)
     said = out.stdout + out.stderr[-2000:]
     assert 'GIVEN [] None' in out.stdout, said
-    assert ('OFFER [20, {"2d": 2, "step": 4, "stl": 3}, "https://cheapcadtools.com/account/buy", '
+    assert ('OFFER [10, {"2d": 2, "step": 4, "stl": 3}, "https://cheapcadtools.com/account/buy", '
             in out.stdout), said
     assert '"tokens": 40' in out.stdout and '"tokens": 9' not in out.stdout, said
     assert 'BUY https://cheapcadtools.com/account/buy' in out.stdout, said

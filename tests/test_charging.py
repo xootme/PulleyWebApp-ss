@@ -231,13 +231,13 @@ def test_quote_prices_a_download_exactly_as_the_download_does(mini):
     params = {'family': 'HTD', 'pitch': '5M', 'teeth': '20', 'bore': '8', 'design_id': did}
     q = mini.c.post('/api/tokens/quote', headers=mini.auth,
                     json={'path': '/download/stl', 'params': params}).get_json()
-    assert (q['cost'], q['tier'], q['balance'], q['held_tier']) == (3, 'stl', 20, None)
+    assert (q['cost'], q['tier'], q['balance'], q['held_tier']) == (3, 'stl', 10, None)   # the built-in grant (cct_common 0.98.0)
     assert q['buy_url'] == 'https://shop.example/tokens'
     qs = '&'.join(f'{k}={v}' for k, v in params.items())
     assert mini.c.get(f'/download/stl?{qs}', headers=mini.auth).headers['X-CCT-Tokens-Charged'] == '3'
     q = mini.c.post('/api/tokens/quote', headers=mini.auth,
                     json={'path': '/download/stl', 'params': params}).get_json()
-    assert (q['cost'], q['held_tier'], q['balance']) == (0, 'stl', 17)
+    assert (q['cost'], q['held_tier'], q['balance']) == (0, 'stl', 7)
 
 
 def test_quote_and_design_need_sign_in_and_a_charged_route(mini):
@@ -250,7 +250,7 @@ def test_quote_and_design_need_sign_in_and_a_charged_route(mini):
 
 
 def test_402_carries_the_buy_link(mini):
-    mini.tokens.credit(mini.acct, -18, kind='adjust')
+    mini.tokens.credit(mini.acct, -8, kind='adjust')               # 2 left of the built-in 10: short of 3
     r = mini.c.get('/download/stl?family=HTD&pitch=5M&teeth=20&bore=8', headers=mini.auth)
     assert r.status_code == 402 and r.get_json()['buy_url'] == 'https://shop.example/tokens'
 

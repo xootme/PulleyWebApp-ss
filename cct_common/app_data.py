@@ -55,6 +55,7 @@ import sys
 import time
 from typing import Callable, Optional
 
+from .agent_tasks import forget_account as _tasks_forget
 from .sqlite_db import SqliteDB
 from .storage import StorageError, check_name, storage_for
 
@@ -214,11 +215,13 @@ class AppData(SqliteDB):
 # ── closing an account, and the purge ─────────────────────────────────────
 
 def forget_account(db, account_id: str, now: float) -> int:
-    """Inside delete_account's write: the account's records and jobs go, and
+    """Inside delete_account's write: the account's records, jobs and AI
+    Assist tasks (cct_common.agent_tasks, 0.95.0) go, and
     each app storage's accounts/<id>/ is queued for the purge. How many
     prefixes were queued."""
     db.execute("DELETE FROM app_records WHERE account_id = ?", (account_id,))
     db.execute("DELETE FROM jobs WHERE account_id = ?", (account_id,))
+    _tasks_forget(db, account_id)                     # 0.95.0: AI Assist's tasks
     rows = db.execute("SELECT app, storage FROM app_storages ORDER BY app, storage").fetchall()
     if not rows:
         return 0

@@ -75,6 +75,7 @@ from .reports import SCHEMA as _REPORTS_SCHEMA, ensure_columns as _reports_colum
 from .data_export import SCHEMA as _EXPORTS_SCHEMA
 from .app_data import SCHEMA as _APP_DATA_SCHEMA, forget_account as _app_data_forget
 from .jobs import SCHEMA as _JOBS_SCHEMA
+from .agent_tasks import SCHEMA as _AGENT_TASKS_SCHEMA
 from .projects import forget_account as _projects_forget
 from .author_questions import SCHEMA as _AUTHOR_SCHEMA, forget_account as _author_forget
 from .teams import POOL_LIKE, SCHEMA as _TEAMS_SCHEMA, forget_account as _teams_forget
@@ -236,11 +237,12 @@ class AccountStore(SqliteDB):
         self._clock = clock or tokens._clock
         # Closing an account deletes its saved designs and newsletter choices.
         # Receipts (0.40.0) lose the email with it. The apps' records and
-        # jobs (0.66.0) are here too, so any app's server can close it.
+        # jobs (0.66.0), and AI Assist's tasks (0.95.0), are here too, so any
+        # app's server can close it.
         super().__init__(tokens.path, _SCHEMA + _SAVED_DESIGNS_SCHEMA + _NEWSLETTER_SCHEMA + _RECEIPTS_SCHEMA
                          + _PRINTER_SCHEMA + _REPORTS_SCHEMA + _EXPORTS_SCHEMA + _APP_DATA_SCHEMA
                          + _JOBS_SCHEMA + _SITE_SIGNUPS_SCHEMA + _AUTHOR_SCHEMA + _TEAMS_SCHEMA
-                         + _IMPORT_SCHEMA)
+                         + _IMPORT_SCHEMA + _AGENT_TASKS_SCHEMA)
         _reports_columns(self)               # 0.44.0: deleting an account forgets it on its reports
         # Daily limits on add-in/agent tokens. Older databases lack these.
         self._ensure_columns("sessions", {"daily_budget": "INTEGER",
@@ -259,6 +261,9 @@ class AccountStore(SqliteDB):
         self._ensure_columns("sessions", {"surface": "TEXT", "client": "TEXT"})
         # 0.78.0 (cct_common.team_check): a team application's FRC check, for a 0.76/0.77 database.
         self._ensure_columns("team_groups", {"check_state": "TEXT", "check_data": "TEXT", "checked_at": "REAL"})
+        # 0.94.0 (cct_common.save_to): "Save my designs to", beside the printer settings.
+        from .save_to import COLUMNS as _SAVE_TO_COLUMNS
+        self._ensure_columns("account_prefs", _SAVE_TO_COLUMNS)
 
     # ── identities ────────────────────────────────────────────────────────
 
@@ -879,7 +884,8 @@ class AccountStore(SqliteDB):
         account came from (signup_ref, signup_surface, signup_client; 0.62.3;
         signup_src, 0.75.0),
         what the apps keep for it (cct_common.app_data, 0.66.0: its records
-        and jobs now, its files in each app's storage queued for the purge).
+        and jobs now, and its AI Assist tasks (0.95.0), its files in each
+        app's storage queued for the purge).
         Ledger rows and receipts (0.40.0) stay (financial records) but point
         at an account with no email left on it; orders keep where the
         purchase started (the privacy policy's purchase records)."""

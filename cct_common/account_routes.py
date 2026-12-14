@@ -27,6 +27,8 @@ Routes:
     POST   /account/welcome          a new account's welcome page: {newsletter, label_version, next}
     POST   /api/account/printer      {units, print_compensation_mm}  printer settings (0.41.0,
                                      the printer_settings setting; also in GET /api/account)
+    POST   /api/account/save_to      {save_to: "account" | "pc"}  where designs are saved (0.94.0,
+                                     the save_to setting; also in GET /api/account)
     POST   /api/newsletter/brevo-webhook   Brevo's unsubscribe and contact-deleted events (0.39.0):
                                      a 0 row (source "brevo"); needs BREVO_WEBHOOK_SECRET
     POST   /api/newsletter/subscribe       the website's box, no account needed (0.67.0;
@@ -232,7 +234,7 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
 
     def _page(title: str, inner: str, status: int = 200) -> Response:
         doc = (
-            "<!doctype html><html><head><meta charset='utf-8'>"
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             "<meta name='referrer' content='no-referrer'>"
             f"<title>{html.escape(title)}</title>" + measure.tag(tokens.path, analytics_app) +
@@ -626,6 +628,20 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
         except PrinterSettingsError as e:
             return jsonify({"error": str(e)}), 400
 
+    def save_to_save():
+        """"Save my designs to", one for every tool (0.94.0). 404 while save_to is off."""
+        from .settings import setting
+        if setting(tokens.path, "save_to") is not True:
+            return jsonify({"error": "not found"}), 404
+        acct, err = _require_account()
+        if err:
+            return err
+        from .save_to import SaveTo, SaveToError
+        try:
+            return jsonify({"save_to": SaveTo(tokens.path, clock=accounts._clock).set(acct, request.get_json(silent=True))})
+        except SaveToError as e:
+            return jsonify({"error": str(e)}), 400
+
     def logout():
         token = request.cookies.get(COOKIE_NAME)
         if token:
@@ -678,6 +694,9 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
         if setting(tokens.path, "printer_settings") is True:
             from .printer_settings import PrinterSettings
             extra["printer"] = PrinterSettings(tokens.path).get(acct)    # 0.41.0: tokens.js hands it to the app
+        if setting(tokens.path, "save_to") is True:      # 0.94.0: where this account's designs are saved
+            from .save_to import SaveTo, effective
+            extra["save_to"] = effective(True, SaveTo(tokens.path).get(acct))
         if setting(tokens.path, "rewards") is True:     # 0.51.0: the dialog's rewards lines (step 6)
             from .rewards import progress_lines, state
             since = tokens.paid_first_since()
@@ -1003,6 +1022,7 @@ def register_account_routes(app, accounts: AccountStore, *, email_sender,
     register_site_routes(app, accounts, email_sender=email_sender, page=_page, client_ip=_client_ip,
                          opt_in_on=_newsletter_on)
     app.add_url_rule("/api/account/printer", view_func=printer_save, methods=["POST"])
+    app.add_url_rule("/api/account/save_to", view_func=save_to_save, methods=["POST"])
 
     def _newsletter_drain():
         # Every app's waiting newsletter jobs, from the one process with the key

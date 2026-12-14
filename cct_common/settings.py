@@ -50,7 +50,7 @@ MAX_HISTORY = 200
 # Cloud Run. The owner's rule: the rollout starts here; the grant goes to 10
 # only as the last step, by one edit on the admin page.
 DEFAULTS = {
-    "signup_grant": 20,
+    "signup_grant": 10,                 # the live figure (the owner's "default 10 yes", 2026-12-13)
     "tier_prices": {"2d": 2, "stl": 3, "step": 4},
     "packs": {"paypal": [{"cents": 200, "tokens": 40}, {"cents": 500, "tokens": 100}],
               "stripe": [{"cents": 500, "tokens": 100}, {"cents": 1000, "tokens": 200},
@@ -113,6 +113,9 @@ DEFAULTS = {
     "team_pool_bonus": {"percent": 25, "until": "2027-01-23"},
     # 0.79.0 (D-45, the owner's "d45 recs", 2026-12-02): Import only for accounts that have paid, off.
     "import_requires_purchase": False,
+    # 0.94.0 (the owner's "two storage options", 2026-12-07): "Save my designs to" (My account / This PC),
+    # one account preference for every app (cct_common.save_to), off until an app adopts it.
+    "save_to": False,
 }
 SINCE_KEYS = ("rewards",)
 REDOWNLOAD_WINDOWS = ("24h", "forever")
@@ -216,6 +219,9 @@ DESCRIPTIONS = {
                                 "team's pool's), for the account's own saved designs, and for the site's sample "
                                 "designs. Others are asked to sign in or buy. Off: every import works as before and "
                                 "is only counted. The admin's Import tab shows the counts.",
+    "save_to": "\"Save my designs to\": My account or This PC, one choice for every tool, kept with the "
+               "account (signed out, always This PC). Tools that save files on the PC read it. Off: none of "
+               "it is read or kept, and each tool saves as before.",
 }
 
 _SCHEMA = """
@@ -320,7 +326,7 @@ def validate(key: str, value):
         return out
     if key in ("saved_designs", "inline_checkout", "price_in_money", "newsletter_opt_in", "rewards", "account_page", "receipts", "printer_settings", "share_links", "bookmarks", "my_reports", "data_download", "projects", "my_account_button", "referrals", "pure_stl", "named_shares",
                "source_capture", "analytics_tag", "author_questions", "teams",
-               "import_requires_purchase"):
+               "import_requires_purchase", "save_to"):
         if not isinstance(value, bool):
             raise SettingsError(f"{key.replace('_', ' ').capitalize()} is on or off")
         return value

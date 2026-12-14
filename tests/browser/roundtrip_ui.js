@@ -281,12 +281,27 @@ async function main() {
       const file = path.join(tmp, `design-${seed}.${ext}`);
       fs.writeFileSync(file, buf);
       await blank();
-      await js('openImportDialog()');
-      const doc = await send('DOM.getDocument', { depth: -1 });
-      const q = await send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#import-file-input' });
-      await send('DOM.setFileInputFiles', { nodeId: q.result.nodeId, files: [file] });
+      // begin import
+      // The file into the page's file input, checked: once (combined gate run 2, 2026-12-14, design
+      // 1014's 2d.dxf) it never got there, the page's import quietly did nothing ("Please select a
+      // file first") and the blank page was compared instead. Up to 3 tries, each said.
+      let inInput = false;
+      for (let tries = 1; tries <= 3 && !inInput; tries++) {
+        await js('openImportDialog()');
+        const doc = await send('DOM.getDocument', { depth: -1 });
+        const q = await send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#import-file-input' });
+        await send('DOM.setFileInputFiles', { nodeId: q.result.nodeId, files: [file] });
+        inInput = (await js("document.getElementById('import-file-input').files.length")) === 1;
+        if (!inInput) console.log(`[import] design ${seed} ${ext}: the file did not reach the page's input (try ${tries} of 3)`);
+      }
+      if (!inInput) { rec.problems.push(`import ${ext}: the file never reached the page's file input (3 tries)`); continue; }
       await js('executeImport()');                     // awaits the file's design being applied
       await settled('the import');
+      // A refused or unrun import says so in the page's own words, not as a blank page's differences
+      const refusedImport = await js("(() => { const s = document.getElementById('import-status'); "
+        + "return s && s.className.includes('error') ? s.textContent : ''; })()");
+      if (refusedImport) { rec.problems.push(`import ${ext}: the page says: ${refusedImport}`); continue; }
+      // end import
       const B = await js(PARAMS);
       if (has3d(A) && !(await js(MODE))) rec.problems.push(`import ${ext}: a 3D design opened in 2D mode`);
       if ((await js(MODE)) !== modeA) { await js(`document.getElementById('feature_build').click()`); await settled('the mode'); }

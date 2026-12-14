@@ -25,6 +25,15 @@
  *    the event loop running out of work with no verdict (beforeExit).
  *  - Every way out removes the run's Chrome profiles (0.61.6), and a
  *    launch sweeps the app's own left over a day (see `profiles` below).
+ *  - Every download stays in the run's profile (0.93.1): page.downloadDir,
+ *    <profile>/downloads, gone with it. Headless Chrome saved them in the
+ *    desktop's Downloads folder (Gear's 99 zips since October, each one
+ *    opening the CheapCADTools import window in Fusion). The profile's
+ *    Preferences name the folder before Chrome starts, and openPage sets
+ *    Browser.setDownloadBehavior (allow, into it; Page.setDownloadBehavior
+ *    where Chrome won't take that) before the page loads; a Chrome that
+ *    takes neither fails the run rather than download outside it. A harness
+ *    may set its own behaviour after (deny, or another folder).
  * The runner's own rules (a last "ALL PASS" line, a timeout per harness)
  * stay in each app's tools/test_all.py.
  *
@@ -189,6 +198,31 @@ process.on("unhandledRejection", (e) => crashed(firstLine(e), e && e.stack));
 // waiting for something that will never come, and printed no verdict.
 process.on("beforeExit", () => crashed("the run ran out of work before its verdict"));
 
+// Downloads stay in the run's profile (0.93.1; see the top). Before Chrome
+// starts, its Preferences name <profile>/downloads; returns that folder.
+function keepDownloadsIn(profile) {
+  const dir = path.join(profile, "downloads");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+  fs.writeFileSync(path.join(profile, "Default", "Preferences"), JSON.stringify({
+    download: { default_directory: dir, prompt_for_download: false, directory_upgrade: true },
+    savefile: { default_directory: dir },
+  }));
+  return dir;
+}
+
+// Then, over CDP, before the page loads: allow downloads, into that folder.
+// A Chrome that takes neither call fails the run: never a download outside.
+async function setDownloads(send, dir) {
+  const params = { behavior: "allow", downloadPath: dir };
+  const b = await send("Browser.setDownloadBehavior", params);
+  if (!b.error) return;
+  const p = await send("Page.setDownloadBehavior", params);
+  if (p.error) throw new Error(`downloads: Chrome took neither Browser.setDownloadBehavior (${b.error.message}) `
+                               + `nor Page.setDownloadBehavior (${p.error.message}), so they would go to the `
+                               + "desktop's Downloads folder");
+}
+
 function forApp({
   name = "gear", idle = "gearIdle", waitIdleMs = 20000, idleThrows = false, settleMs = 60000,
   leave = null, downloadFiles = null, partParam = "gear", extend = null,
@@ -205,6 +239,7 @@ function forApp({
     const mark = JSON.stringify({ started: Date.now(), pid: process.pid });
     profiles.set(profile, { proc: null, mark });
     fs.writeFileSync(path.join(profile, MARK), mark);
+    const downloadDir = keepDownloadsIn(profile);
     const [command, ...prefix] = chrome || [CHROME];
     // SwiftShader gives headless Chrome a software WebGL for the 3D preview.
     // No component updates (0.75.1, the owner's "msi a"): each fresh profile
@@ -437,6 +472,7 @@ function forApp({
           .then(r => r.status + ' ' + r.headers.get('content-disposition'))`);
     }
 
+    await setDownloads(send, downloadDir);   // before anything loads (0.93.1)
     await send("Runtime.enable");
     await send("Page.enable");
     await send("Network.enable");        // the requests still open, for a settle that fails
@@ -456,7 +492,7 @@ function forApp({
     // Handle a CDP event (e.g. Fetch.requestPaused, to hold a request back).
     const on = (method, f) => listeners.set(method, [...(listeners.get(method) || []), f]);
     return { send, evaluate, setValue, waitIdle, reload, visible, screenshot, errors, close,
-             serverErrors, watchServer, on, setCheck, openSection, failedLoads: loads, ...downloads,
+             serverErrors, watchServer, on, setCheck, openSection, failedLoads: loads, downloadDir, ...downloads,
              ...(extend ? extend({ evaluate, waitIdle, send, sleep }) : {}) };
   }
 

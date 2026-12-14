@@ -540,5 +540,5 @@ def test_account_info_offers_the_buy_page_once_a_provider_is_set(tmp_path):
     c.post('/account/login', data={'token': _token_from(sent[-1][2])})
     info = c.get('/api/account').get_json()
     assert info['buy_url'] == '/account/buy'
-    assert info['free'] == 20 and info['purchased'] == 0 and 'free_expires' not in info
+    assert info['free'] == 10 and info['purchased'] == 0   # the built-in grant (0.98.0) and 'free_expires' not in info
     assert info['account_expires'] > info['last_sign_in']

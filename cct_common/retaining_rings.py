@@ -269,8 +269,12 @@ def for_hex(across_flats: float, series: str = "metric") -> Ring:
 
 def for_spline(sp) -> Ring:
     """The ring for a cct_common.splines.Spline: a hex bar's by its across
-    flats and series, a spline's by its shaft's outside diameter (for_shaft)."""
+    flats and series, a spline's by its shaft's outside diameter (for_shaft).
+    A square bar has none (0.93.0, the owner's Q5): ValueError with the
+    page's note, never a ring sized by its corners."""
     from . import splines
+    if sp.kind == "square":
+        raise ValueError(splines.SQUARE_TEXTS["rings_note"])
     if sp.kind == "hex":
         return for_hex(sp.minor, sp.series or "metric")
     return for_shaft(splines.shaft(sp).outer)

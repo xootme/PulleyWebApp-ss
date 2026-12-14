@@ -21,6 +21,66 @@ import math
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
+from .numbers import decimal_text
+
+
+# ── The check's drawings (0.98.0) ─────────────────────────────────────────────
+# The owner's "svg fleet a" (2026-12-13; Sprocket's UX review M5): an agent's check
+# leaves inline SVG out, so a drawing doesn't fill its context, and lists what it
+# left out in "omitted"; include_svg: true in the params asks for them. Exports
+# and the pages' own /api routes are unchanged.
+INCLUDE_SVG = "include_svg"
+
+
+def _is_svg(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    head = value.lstrip()[:400].lower()
+    return head.startswith("<svg") or (head.startswith("<?xml") and "<svg" in head)
+
+
+def leave_out_svg(out):
+    """`out` without its inline SVG (a key named svg, or a string that is an
+    <svg> document), and the dotted names of what was left out added to
+    "omitted" (beside any already there)."""
+    if not isinstance(out, dict):
+        return out
+    omitted = []
+
+    def walk(v, path):
+        if isinstance(v, dict):
+            kept = {}
+            for k, x in v.items():
+                p = f"{path}.{k}" if path else str(k)
+                if (isinstance(k, str) and k.lower() == "svg") or _is_svg(x):
+                    omitted.append(p)
+                else:
+                    kept[k] = walk(x, p)
+            return kept
+        if isinstance(v, list):
+            kept = []
+            for i, x in enumerate(v):
+                if _is_svg(x):
+                    omitted.append(f"{path}[{i}]")
+                else:
+                    kept.append(walk(x, f"{path}[{i}]"))
+            return kept
+        return v
+
+    before = out.get("omitted") if isinstance(out.get("omitted"), list) else []
+    rest = walk({k: v for k, v in out.items() if k != "omitted"}, "")
+    if before or omitted:
+        rest["omitted"] = list(before) + [p for p in omitted if p not in before]
+    return rest
+
+
+def take_include_svg(params) -> tuple:
+    """(params without include_svg, whether it was true)."""
+    if not isinstance(params, dict) or INCLUDE_SVG not in params:
+        return params, False
+    rest = {k: v for k, v in params.items() if k != INCLUDE_SVG}
+    return rest, params[INCLUDE_SVG] is True
+
 API_VERSION = 1
 TYPES = ("number", "integer", "string", "enum", "boolean")
 
@@ -125,7 +185,7 @@ def _num(value, name: str) -> float:
     if isinstance(value, bool):
         raise ValueError(f"{name} must be a number, not {value!r}")
     try:
-        x = float(value)
+        x = float(decimal_text(value))      # "5,5" is 5.5, as on the page (0.96.1)
     except (TypeError, ValueError):
         raise ValueError(f"{name} must be a number, not {value!r}") from None
     if not math.isfinite(x):
@@ -260,8 +320,12 @@ def register_agent_api(app, desc: Description, *, check, files, quote=None, desi
 
     def check_route():
         try:
-            query = coerce(desc, _body()["params"])
-            return jsonify({"params": query, **agent_fixes(check(query), fix_params=fix_params)})
+            body = _body()
+            params, want = take_include_svg(body["params"])
+            want = want or body.get(INCLUDE_SVG) is True     # the gateway's way (0.98.0)
+            query = coerce(desc, params)
+            out = {"params": query, **agent_fixes(check(query), fix_params=fix_params)}
+            return jsonify(out if want else leave_out_svg(out))
         except (AgentError, ValueError) as e:
             return _error(e)
 

@@ -546,13 +546,25 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "'no reason given'})\")\n        return 2", "'no reason given'})\")\n        return 1"),
     "health: names the running small_step": (AP,
         "small_step='.'.join(map(str, ss)) if any(ss) else None,", "small_step=None,"),
-    # the owner's "pulley impossible a", 2026-12-13: leaving the page releases the WebGL context
-    "leave: the page releases WebGL when it is left": ("templates/index.html",
-        "window.addEventListener('pagehide', _releaseGlOnLeave);\n", "\n",
+    # the owner's "pulley impossible a", 2026-12-13: leaving the page releases the WebGL context;
+    # since cct_common 0.98.0 the shared viewer does it (CCTCommon keeps these two lines as they are)
+    "leave: the page releases WebGL when it is left": ("cct_common/static/cct_viewer3d.js",
+        '    window.addEventListener("pagehide", (e) => {', '    window.addEventListener("pagehidden", (e) => {',
         {"catcher": "tests/test_leave_releases_webgl.py::test_the_page_listens_for_leaving"}),
-    "leave: the back/forward cache keeps the 3D view": ("templates/index.html",
-        "  if (!e.persisted && threeRenderer) threeRenderer.forceContextLoss();", "  if (threeRenderer) threeRenderer.forceContextLoss();",
+    "leave: the back/forward cache keeps the 3D view": ("cct_common/static/cct_viewer3d.js",
+        "      if (e.persisted || gone) return;", "      if (gone) return;",
         {"catcher": "tests/test_leave_releases_webgl.py::test_leaving_for_good_releases_the_context_and_the_cache_keeps_it"}),
+    # design 1007's stall cured: the page draws on demand (cct_common 0.98.0; the 2026-12-14 profile)
+    "3D: the view is made on demand": ("templates/index.html", "    onDemand: true,\n", "\n",
+        {"catcher": "tests/test_draw_on_demand.py::test_the_view_is_made_on_demand"}),
+    "3D: a Turn step asks for its frame": ("templates/index.html",
+        "  if (threeViewer) threeViewer.requestRender();       // moved in place: draw it\n", "",
+        {"catcher": "tests/test_draw_on_demand.py::test_what_the_page_moves_in_place_asks_for_a_frame"}),
+    "3D: the picker asks for a frame": ("templates/index.html",
+        "  threeViewer.requestRender();                       // shown or hidden in place: draw it\n", "",
+        {"catcher": "tests/test_draw_on_demand.py::test_what_the_page_moves_in_place_asks_for_a_frame"}),
+    "3D: the Turn's tick draws its frame": ("templates/index.html", "      return true;\n    },\n  });", "    },\n  });",
+        {"catcher": "tests/test_draw_on_demand.py::test_what_the_page_moves_in_place_asks_for_a_frame"}),
     "preview: a bore past the root refuses in the check's words": ("app.py",
         "        return _api_error(_why_no_preview(request.args) or f'Error generating STL preview: {e}')",
         "        return _api_error(f'Error generating STL preview: {e}')",
@@ -568,6 +580,31 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     # what Cloud Run installs is what the tests ran (manifold3d 4.0.0, the night of 2026-12-13)
     "deploy: manifold3d stays below 4": ("requirements.txt", "manifold3d>=3.0,<4\n", "manifold3d>=3.0\n",
         {"catcher": "tests/test_requirements.py::test_manifold3d_stays_below_4"}),
+    # B1 of UXReview 2026-12-12 (the owner's "ux pulley rec", "b1 words ok, comma always decimal"):
+    # cct_common 0.96.1's cct_numbers.js on every page with number fields
+    "decimal comma: the page loads cct_numbers.js": ("templates/index.html",
+        '<script src="/static/cct/cct_numbers.js"></script>\n', "",
+        {"catcher": "tests/test_decimal_comma.py::test_every_page_with_number_fields_loads_cct_numbers"}),
+    "decimal comma: the Onshape panel loads it": ("templates/onshape_panel.html",
+        '<script src="/static/cct/cct_numbers.js"></script>', "",
+        {"catcher": "tests/test_decimal_comma.py::test_every_page_with_number_fields_loads_cct_numbers"}),
+    "decimal comma: an agent's 5,5 is 5.5": ("cct_common/agent_api.py",
+        "        x = float(decimal_text(value))", "        x = float(str(value).replace(',', ''))",
+        {"catcher": "tests/test_decimal_comma.py::test_an_agents_decimal_comma_is_a_point"}),
+    # the owner's "pulley inch bore b", 2026-12-13: a bore being typed is not clamped
+    "inch bore: the Bore being typed is not clamped": ("templates/index.html",
+        "  if ((force || document.activeElement !== el) && !isNaN(v) && v < 1) {",
+        "  if (!isNaN(v) && v < 1) {",
+        {"catcher": "tests/test_inch_bore.py::test_a_bore_being_typed_is_not_clamped"}),
+    # the owner's "pulley gate a", 2026-12-14: roundtrip_ui's import checks the file reached the page
+    "roundtrip: the file is checked into the page's input": ("tests/browser/roundtrip_ui.js",
+        "        inInput = (await js(\"document.getElementById('import-file-input').files.length\")) === 1;",
+        "        inInput = true;",
+        {"catcher": "tests/test_roundtrip_import.py::test_a_file_that_never_arrives_says_so"}),
+    "roundtrip: a refused import says the page's words": ("tests/browser/roundtrip_ui.js",
+        "      if (refusedImport) { rec.problems.push(`import ${ext}: the page says: ${refusedImport}`); continue; }",
+        "      if (false) { rec.problems.push(`import ${ext}: the page says: ${refusedImport}`); continue; }",
+        {"catcher": "tests/test_roundtrip_import.py::test_a_refused_import_says_the_pages_words"}),
 }
 
 

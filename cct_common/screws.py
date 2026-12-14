@@ -26,13 +26,18 @@ print compensation (each app grows holes by its own offset at export
 time). `cct_common.checks.hex_hole` checks an app's STL hole against its
 STEP's, since the two are built by different code.
 
-Sizes: ISO metric coarse M2–M10 and UNC #2-56 to 1/4-20. Moved here from
+Sizes: ISO metric coarse M2–M10 and UNC #2-56 to 1/4-20, plus UNF #10-32
+(0.97.0: the FRC motors' faces, Kraken, Falcon, NEO; MotorMountWebApp's
+D-12), which get() and nut() find but ALL_SIZES doesn't list, so no app's
+size menu changes until the app offers it. Moved here from
 E-Box Designer's geometry/thread_table.py (which now re-exports this, limited
 to the sizes it offers) so every tool sizes a screw hole the same way.
 
 Sources, rounded to 3 decimal places:
   major / minor  ISO 724 (metric: minor = basic internal minor D1 = d - 1.0825 P);
-                 ASME B1.1 basic minor diameter (UNC)
+                 ASME B1.1 basic minor diameter (UNC); UNF #10-32: Machinery's
+                 Handbook 27th ed., Table 4b (UNF basic dimensions), d3 (Ref.)
+                 0.1528", the column the UNC rows match (#10-24's 0.1389")
   pan head       ISO 7045 dk, k (metric); ASME B18.6.3 (UNC)
   flat head      ISO 7046-1 dk THEORETICAL max (metric) — the sharp-corner cone
                  diameter a countersink pocket must accept; ASME B18.6.3 Type I (UNC)
@@ -98,6 +103,13 @@ UNC: dict[str, ThreadSize] = {
 
 ALL_SIZES: dict[str, ThreadSize] = {**METRIC_COARSE, **UNC}
 
+# UNF: the head, clearance and nut are the #10 size's, as #10-24's (ASME B18.6.3
+# sizes them by the screw's number, not its pitch).
+UNF: dict[str, ThreadSize] = {
+    "#10-32": ThreadSize("#10-32", 4.826, 3.881, {"pan": (8.9, 3.0), "flat": 9.88}, 5.4, (9.525, 3.175)),
+}
+_BY_NAME: dict[str, ThreadSize] = {**ALL_SIZES, **UNF}
+
 Size = Union[str, ThreadSize]
 
 
@@ -105,9 +117,9 @@ def get(name: Size) -> ThreadSize:
     if isinstance(name, ThreadSize):
         return name
     try:
-        return ALL_SIZES[name]
+        return _BY_NAME[name]
     except KeyError:
-        raise ValueError(f"unknown screw size {name!r}; known sizes: {sorted(ALL_SIZES)}") from None
+        raise ValueError(f"unknown screw size {name!r}; known sizes: {sorted(_BY_NAME)}") from None
 
 
 def major_diameter(size: Size, override: float = 0.0) -> float:
@@ -206,8 +218,9 @@ def set_screw_angles(count: int, *, nut: bool = False, hex_bar: bool = False) ->
     the first (which an app puts over its key or flat). A second screw goes
     90° round, so the two push the shaft into one side; 180° with captured
     nuts (the pockets need the room); on a hex bar 120°, the next-but-one
-    flat (90° would be a corner) — 180° with nuts is a flat too. Timing
-    Pulleys' ADR-018, kept by every hub app since."""
+    flat (90° would be a corner) — 180° with nuts is a flat too. A square bar
+    (0.93.0) takes the default: 90° and 180° are both flats (one faces +x).
+    Timing Pulleys' ADR-018, kept by every hub app since."""
     if count < 1:
         return []
     if count == 1:

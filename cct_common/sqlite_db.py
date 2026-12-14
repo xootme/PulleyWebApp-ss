@@ -58,7 +58,10 @@ _PG_WRITE_LOCK = 0x4343545F4442   # arbitrary constant key: "CCT_DB"
 # that can wait until the database is awake anyway (0.86.0: server_use; Neon
 # sleeps after 5 quiet minutes, and any query wakes it).
 _LAST_USED: dict = {}
-AWAKE_S = 240                   # "awake anyway": used this recently (Neon's 5 minutes, less a margin)
+# "Awake anyway": used this recently. 60 s since 0.92.1 (the owner's "neon r1 go"; it was
+# 240): what rides along follows a real use by at most a minute, so Neon's 5 quiet minutes
+# start then, not 4 minutes later.
+AWAKE_S = 60
 _UNMARKED = threading.local()
 
 

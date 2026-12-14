@@ -8,12 +8,13 @@ Timing Pulleys'.
     sp = splines.straight(6, 23, 26, 6)          # ISO 14: N × d × D × B
     sp = splines.involute(1.5, 20, 30, "flat")   # ISO 4156: m, z, pressure angle, root
     sp = splines.hex_bar(12.7, series="inch")    # hex bar: across flats (+ rounded corners)
+    sp = splines.square_bar(19.05, series="wood")  # square bar: across flats, metal or wood (0.93.0)
     segs = splines.path(sp)                      # the hole, at the default fit: lines and arcs
     shaft = splines.shaft_path(sp)               # the mating shaft, at the default fit
     pts = splines.sample_closed(segs, 0.05)      # or points, for a mesh or a polygon
     pts = splines.printed(pts, 0.2, hole=True)   # 3D printing: the bore grows, a shaft shrinks
 
-Three kinds:
+Four kinds:
 
 * **Straight-sided, ISO 14:1982** — N equal slots of width B from the minor
   diameter d (the hub centres on it) out to the major diameter D. Table 1's
@@ -31,6 +32,17 @@ Three kinds:
   `series` says which retaining rings go on it: "metric" (DIN 471) or "inch"
   (SH / 5100) — the ring for a shaft the across-flats size, whose groove then
   runs round inside the flats (retaining_rings.for_spline).
+* **Square bar** (0.93.0, the owner's "square all rec, texts ok") — a square
+  shaft, across flats AF, a flat facing +x. `series` is the stock: "metric"
+  or "inch" metal (H11 on h11, as hex), or "wood" (the hole 0.4 mm over
+  nominal across flats; the bar nominal). Sharp stock gets corner relief:
+  an ear, a circle of radius max(0.5 mm, 4 % of AF) on each of the hole's
+  corners, so a sharp bar seats in a printed hole; rounded stock (corner_r)
+  gets a hole whose corners follow it. The Spline's major is the hole's
+  farthest reach (corner and ear), so a wall or reach check reading it holds.
+  No retaining rings (round grooves): set screws or a collar. Not in TYPES
+  until each app adopts it (ALL_TYPES has it): an app that lists TYPES as
+  its choices would otherwise offer it before it can make it.
 
 **The default fit** (the only one offered): each part is drawn at the middle
 of its tolerance zone, so the pair has the fit's mean clearance.
@@ -38,7 +50,8 @@ of its tolerance zone, so the pair has the fit's mean clearance.
   shaft B d10, D a11, d f7 (ISO 14:1982 Table 2; zones from ISO 286).
 * Hex bar: **H11 hole on an h11 bar**, across flats and across corners —
   EN 10278 gives bright hexagon bar h11 up to 80 mm (h12 above); no standard
-  covers the hole, so it takes the matching H11 (ISO 286-2).
+  covers the hole, so it takes the matching H11 (ISO 286-2). Metal square
+  bar the same (EN 10278 square bar h11); wood: the hole 0.4 mm looser.
 * ISO 4156 **H/h, tolerance class 6**: the space width and tooth thickness
   each vary by T + λ = 2.5 (10 i* + 40 i**) µm, i* = 0.45 ∛D + 0.001 D and
   i** = 0.45 ∛(πm/2) + 0.001 πm/2 (which reproduces the worksheet's 0.034 /
@@ -60,6 +73,7 @@ from dataclasses import dataclass
 FLANK_TOL = 0.001          # mm: the arcs' furthest from the true involute
 
 TYPES = ("straight", "involute", "hex")
+ALL_TYPES = TYPES + ("square",)     # 0.93.0: an app moves to this when it adopts the square bar
 
 # How a figure is known: the standard's own, a secondary source, or an
 # estimate (the looser published value) that an app marks approximate.
@@ -202,6 +216,60 @@ HEX_INCH = [("1/4", 0.25), ("5/16", 0.3125), ("3/8", 0.375), ("7/16", 0.4375), (
 # Rounded hex stock with a published across-corners figure: (name, AF mm, AC mm, series).
 HEX_ROUNDED = [("REV 1/2\" rounded hex", 12.7, 13.75, "inch")]    # docs.revrobotics.com
 SQRT3 = math.sqrt(3.0)
+SQRT2 = math.sqrt(2.0)
+BAR_FIT = HEX_FIT                   # a hex or metal square bar's fit (0.93.0)
+
+# Square bar (0.93.0). Metal: EN 10278 bright square bar h11, as hex. Wood
+# (square dowels and boards, nominal = actual): the hole SQUARE_WOOD_LOOSE
+# over nominal across flats. Presets only — any AF to SQUARE_MAX_AF.
+SQUARE_FIT_SOURCE = "EN 10278 square bar h11, H11 hole (zones: ISO 286-2)"
+SQUARE_WOOD_SOURCE = "Wood stock: the hole 0.4 mm over nominal across flats (no standard)"
+SQUARE_MAX_AF = 80.0
+SQUARE_SERIES = ("metric", "inch", "wood")
+SQUARE_WOOD_LOOSE = 0.4             # mm across flats, the hole only
+SQUARE_EAR_MIN, SQUARE_EAR_SHARE = 0.5, 0.04    # an ear's radius: max(0.5 mm, 4 % of AF)
+SQUARE_METRIC = [6, 8, 10, 12, 14, 16, 20, 25]
+SQUARE_INCH = [("1/4", 0.25), ("5/16", 0.3125), ("3/8", 0.375), ("1/2", 0.5), ("5/8", 0.625),
+               ("3/4", 0.75), ("1", 1.0)]
+SQUARE_WOOD = [("1/4", 0.25, ""), ("3/8", 0.375, ""), ("1/2", 0.5, ""), ("3/4", 0.75, "a 1× board"),
+               ("1", 1.0, ""), ("1-1/2", 1.5, "2×2 lumber")]
+SQUARE_DEFAULT = ("inch", 12.7)     # ½" metal (the owner's Q2)
+_GLYPH = {"1/4": "¼", "3/8": "⅜", "1/2": "½", "5/8": "⅝", "3/4": "¾", "1-1/2": "1½"}
+# The page's words, as the owner approved them (plan §5, "texts ok").
+SQUARE_TEXTS = {
+    "option": "Square bar",
+    "af_label": "Square Across Flats",
+    "af_help": "The bar's width, flat to flat. Wood is rarely its nominal size: a ¾ in board is about 19 mm, "
+               "so measure yours.",
+    "stock_label": "Stock",
+    "stock": {"metric": "Metal (mm)", "inch": "Metal (inch)", "wood": "Wood (0.4 mm looser)"},
+    "relief_label": "Corner relief",
+    "relief_help": "Small round notches at the hole's corners, so a sharp-cornered bar seats all the way. "
+                   "A printed hole's corners come out slightly rounded.",
+    "rounded_label": "Rounded corners",
+    "corner_r_label": "Corner Radius",
+    "corner_r_help": "The bar's corner radius; the hole follows it.",
+    "rings_note": "Retaining rings are for round grooves: hold a square bar with set screws or a shaft collar.",
+}
+
+
+def square_ear(af: float) -> float:
+    """The corner relief's radius for a square bar `af` across flats."""
+    return max(SQUARE_EAR_MIN, SQUARE_EAR_SHARE * af)
+
+
+def square_preset_name(series: str, af: float) -> str:
+    """A stock size as the page names it: `½" (12.7 mm)`, `¾" wood (19.05 mm,
+    a 1× board)`, `12 mm`."""
+    if series == "metric":
+        return f"{af:g} mm"
+    rows = SQUARE_WOOD if series == "wood" else [(n, i, "") for n, i in SQUARE_INCH]
+    for name, inch, note in rows:
+        if abs(inch * 25.4 - af) < 1e-6:
+            mm = round(inch * 25.4, 4)
+            inner = f"{mm:g} mm" + (f", {note}" if note else "")
+            return f'{_GLYPH.get(name, name)}"' + (" wood" if series == "wood" else "") + f" ({inner})"
+    return f"{af:g} mm" + (" wood" if series == "wood" else "")
 
 
 def _form_diameter(m: float, z: int, pressure: float) -> float:
@@ -238,7 +306,9 @@ class Spline:
     module: float = 0.0        # involute
     pressure: float = 30.0
     root: str = "flat"
-    series: str = ""           # hex bar: "metric" / "inch" — which retaining rings
+    series: str = ""           # hex bar: "metric" / "inch" — which retaining rings; square: the stock
+    corner_r: float = 0.0      # square bar: the stock's corner radius (0: sharp)
+    relief: bool = False       # square bar: ears on the hole's sharp corners
 
     @property
     def pitch_diameter(self) -> float:
@@ -246,7 +316,10 @@ class Spline:
 
     @property
     def rounded(self) -> bool:
-        """A hex bar whose corners are turned to a circle (major < sharp)."""
+        """A hex bar whose corners are turned to a circle (major < sharp), or
+        a square bar with radiused corners."""
+        if self.kind == "square":
+            return self.corner_r > 0
         return self.kind == "hex" and self.major < self.minor * 2 / SQRT3 - 1e-6
 
     def label(self) -> str:
@@ -257,6 +330,14 @@ class Spline:
             name = next((f'{f}"' for f, inch in HEX_INCH if abs(inch * 25.4 - af) < 1e-6), None)
             size = f"hex {name} ({af:g} mm AF)" if name else f"hex {af:g} mm AF"
             return size + (f", rounded Ø{self.major:g}" if self.rounded else "")
+        if self.kind == "square":
+            af = self.minor
+            name = next((f'{_GLYPH.get(f, f)}"' for f, inch in SQUARE_INCH + [r[:2] for r in SQUARE_WOOD]
+                         if abs(inch * 25.4 - af) < 1e-6), None)
+            out = f"square {name} ({af:g} mm AF)" if name else f"square {af:g} mm AF"
+            out += ", wood fit" if self.series == "wood" else ""
+            out += ", corner relief" if self.relief else ""
+            return out + (f", corner radius {self.corner_r:g} mm" if self.corner_r > 0 else "")
         return f"m {self.module:g} × {self.n}T, {self.pressure:g}° {self.root} root"
 
 
@@ -298,6 +379,30 @@ def hex_bar(af: float, ac: float | None = None, series: str = "metric") -> Splin
     return Spline("hex", 6, af, ac, series=series)
 
 
+def square_bar(af: float, corner_r: float = 0.0, series: str = "inch", relief: bool | None = None) -> Spline:
+    """A square bar `af` across flats (mm). `series`: "metric" / "inch" metal
+    or "wood" (the wood fit). `corner_r`: the stock's corner radius (0:
+    sharp). `relief` (default: on for sharp stock): an ear on each of the
+    hole's corners, radius square_ear(af); never with rounded corners."""
+    if series not in SQUARE_SERIES:
+        raise ValueError("a square bar's stock is metal (mm), metal (inch) or wood")
+    if not 0 < af <= SQUARE_MAX_AF:
+        raise ValueError(f"a square bar is up to {SQUARE_MAX_AF:g} mm across flats")
+    if corner_r < 0:
+        raise ValueError("a square bar's corner radius can't be negative")
+    if corner_r >= af / 2:
+        raise ValueError(f"the corner radius must be under half the {af:g} mm across flats")
+    if relief is None:
+        relief = corner_r == 0
+    if relief and corner_r > 0:
+        raise ValueError("corner relief is for sharp corners: a rounded bar's hole follows its radius")
+    ear = square_ear(af) if relief else 0.0
+    if relief and ear >= af / 2:
+        raise ValueError(f"a {af:g} mm square bar is too small for corner relief")
+    reach = SQRT2 * (af / 2 - corner_r) + corner_r + ear
+    return Spline("square", 4, af, 2 * reach, series=series, corner_r=corner_r, relief=relief)
+
+
 def basis(sp: Spline) -> dict[str, tuple[str, str]]:
     """Which figures are the standard's, and which are approximate:
     {"major": (STD/SEC/EST, source), "minor": (...)}."""
@@ -305,6 +410,9 @@ def basis(sp: Spline) -> dict[str, tuple[str, str]]:
         return {"major": (STD, ISO14_SOURCE), "minor": (STD, ISO14_SOURCE)}
     if sp.kind == "hex":
         return {"major": (STD, HEX_FIT_SOURCE), "minor": (STD, HEX_FIT_SOURCE)}
+    if sp.kind == "square":
+        b = (EST, SQUARE_WOOD_SOURCE) if sp.series == "wood" else (STD, SQUARE_FIT_SOURCE)
+        return {"major": b, "minor": b}
     return {"major": (STD, INVOLUTE_SOURCES[STD]), "minor": (STD, INVOLUTE_SOURCES[STD])}
 
 
@@ -315,7 +423,16 @@ def presets() -> dict:
                          "pressure_angles": [30, 37.5, 45]},
             "hex": {"metric": HEX_METRIC,
                     "inch": [[name, round(inch * 25.4, 4)] for name, inch in HEX_INCH],
-                    "rounded": [list(r) for r in HEX_ROUNDED], "fit": HEX_FIT_SOURCE}}
+                    "rounded": [list(r) for r in HEX_ROUNDED], "fit": HEX_FIT_SOURCE},
+            # 0.93.0: each size [name, mm, the page's name]
+            "square": {"metric": [[f"{a:g}", float(a), square_preset_name("metric", a)] for a in SQUARE_METRIC],
+                       "inch": [[n, round(i * 25.4, 4), square_preset_name("inch", i * 25.4)]
+                                for n, i in SQUARE_INCH],
+                       "wood": [[n, round(i * 25.4, 4), square_preset_name("wood", i * 25.4)]
+                                for n, i, _ in SQUARE_WOOD],
+                       "default": f"{SQUARE_DEFAULT[0]}:{SQUARE_DEFAULT[1]:g}", "max_af": SQUARE_MAX_AF,
+                       "wood_loose": SQUARE_WOOD_LOOSE, "ear": [SQUARE_EAR_MIN, SQUARE_EAR_SHARE],
+                       "fit": SQUARE_FIT_SOURCE, "wood_fit": SQUARE_WOOD_SOURCE, "texts": SQUARE_TEXTS}}
 
 
 # ── Outlines ──────────────────────────────────────────────────────────────────
@@ -334,6 +451,8 @@ class Profile:
     width: float
     module: float = 0.0
     pressure: float = 30.0
+    corner_r: float = 0.0      # square: each corner's radius (0: sharp)
+    relief: float = 0.0        # square: each sharp corner's ear radius (0: none)
 
 
 def _hex_profile(sp: Spline, zone: str) -> Profile:
@@ -345,10 +464,28 @@ def _hex_profile(sp: Spline, zone: str) -> Profile:
     return Profile("hex", 6, af, ac, 0.0)
 
 
+def _square_profile(sp: Spline, part: str) -> Profile:
+    """A square bar's hole or bar: metal at the middle of H11 / h11; wood, the
+    hole SQUARE_WOOD_LOOSE over nominal and the bar nominal. A rounded
+    corner follows the flats (its radius grows or shrinks with them); the
+    ears are the hole's alone, centred on its sharp corners."""
+    from . import iso286
+    if sp.series == "wood":
+        af = sp.minor + (SQUARE_WOOD_LOOSE if part == "hole" else 0.0)
+    else:
+        af = sp.minor + iso286.middle(sp.minor, BAR_FIT[part])
+    rc = max(0.0, sp.corner_r + (af - sp.minor) / 2) if sp.corner_r > 0 else 0.0
+    ear = square_ear(sp.minor) if sp.relief and part == "hole" else 0.0
+    reach = SQRT2 * (af / 2 - rc) + rc + ear
+    return Profile("square", 4, af, 2 * reach, 0.0, corner_r=rc, relief=ear)
+
+
 def hole(sp: Spline) -> Profile:
     """The bore at the default fit (the middle of each tolerance zone)."""
     if sp.kind == "hex":
         return _hex_profile(sp, HEX_FIT["hole"])
+    if sp.kind == "square":
+        return _square_profile(sp, "hole")
     if sp.kind == "straight":
         from . import iso286
         z = ISO14_FIT["hole"]
@@ -364,6 +501,8 @@ def shaft(sp: Spline) -> Profile:
     """The mating shaft at the default fit."""
     if sp.kind == "hex":
         return _hex_profile(sp, HEX_FIT["shaft"])
+    if sp.kind == "square":
+        return _square_profile(sp, "shaft")
     if sp.kind == "straight":
         from . import iso286
         z = ISO14_FIT["shaft"]
@@ -379,6 +518,8 @@ def shaft(sp: Spline) -> Profile:
 def fit_source(sp: Spline) -> str:
     if sp.kind == "hex":
         return HEX_FIT_SOURCE
+    if sp.kind == "square":
+        return SQUARE_WOOD_SOURCE if sp.series == "wood" else SQUARE_FIT_SOURCE
     return (ISO14_FIT_SOURCE if sp.kind == "straight"
             else f"ISO 4156-1:2005 H/h, tolerance class {INVOLUTE_CLASS}")
 
@@ -398,6 +539,29 @@ def _hex_path(pr: Profile) -> list[Segment]:
         out.append(Line(p0, p1))
         if not sharp:
             out.append(Arc((0.0, 0.0), R, c + d, math.pi / 3 - 2 * d))
+    return out
+
+
+def _square_path(pr: Profile) -> list[Segment]:
+    """Four flats pr.inner apart, the first facing +x, counter-clockwise. Each
+    corner: sharp; an arc of pr.corner_r tangent to both flats; or (relief)
+    a 270° arc of pr.relief round the sharp corner, the flats stopping that
+    short of it."""
+    a, rc, ear = pr.inner / 2, pr.corner_r, pr.relief
+    cut = rc or ear                                     # how far short of the corner each flat stops
+
+    def rot(p, k):
+        c, s = ((1, 0), (0, 1), (-1, 0), (0, -1))[k]
+        return (p[0] * c - p[1] * s, p[0] * s + p[1] * c)
+
+    out: list[Segment] = []
+    for k in range(4):
+        q = k * math.pi / 2                             # the flat's normal
+        out.append(Line(rot((a, -a + cut), k), rot((a, a - cut), k)))
+        if rc > 0:
+            out.append(Arc(rot((a - rc, a - rc), k), rc, q, math.pi / 2))
+        elif ear > 0:
+            out.append(Arc(rot((a, a), k), ear, q - math.pi / 2, 3 * math.pi / 2))
     return out
 
 
@@ -519,6 +683,8 @@ def _involute_path(sp: Profile) -> list[Segment]:
 def outline(pr: Profile) -> list[Segment]:
     if pr.kind == "hex":
         return _hex_path(pr)
+    if pr.kind == "square":
+        return _square_path(pr)
     return _straight_path(pr) if pr.kind == "straight" else _involute_path(pr)
 
 

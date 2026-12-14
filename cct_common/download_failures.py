@@ -19,7 +19,14 @@ the download was for — so a failure can be reopened and tried again. No
 account, email or token: who it was isn't needed to reproduce it.
 
 Refusals are not failures and aren't kept: sign in (401), pay (402), not
-allowed (403), the trial limit (429), not enough tokens. A page report or a
+allowed (403), the trial limit (429), not enough tokens. Nor, from the server
+side, a 404 or 405 on a download route from outside (0.93.2, the owner's
+"405 a"): a crawler asking with the wrong method or for a URL that no longer
+exists, not a download that failed (Pulley's 2026-12-05 analysis: Googlebot
+GETs of ghost URLs from dead page-map entries). An expired result's 404
+(/download/result/..., which refunds the charge) is still kept, as is a
+zip's own call to a file route, a job's failure and anything the page
+reports (it reports only what it met itself). A page report or a
 job's row for a job already recorded is dropped (same job id), so a job
 failure is one row. A zip that fails on one of its files (the bundle calls
 each file's route in-process) is that file's row: its route, part and
@@ -70,6 +77,10 @@ MAX_ERROR_CHARS = 2000
 PREFIXES = ("/download/", "/api/download/", "/api/v1/files", "/api/v1/export")
 SKIP_PREFIXES = ("/api/download-status/",)
 REFUSAL_STATUSES = frozenset({401, 402, 403, 429})
+# 0.93.2 (the owner's "405 a"): from outside, on a download route, these are
+# crawlers' wrong methods and ghost URLs; but an expired result is a real one.
+QUIET_STATUSES = frozenset({404, 405})
+KEPT_404_PREFIXES = ("/download/result/",)
 REFUSAL_ERRORS = ("Not enough tokens", "reached its daily limit", "Sign in to download")
 # Never kept: they say who, not what.
 PRIVATE_KEYS = frozenset({"_fpt", "session_id", "design_id", "token", "access_token", "email"})
@@ -241,6 +252,12 @@ def _route_of(path: str) -> bool:
     return path.startswith(PREFIXES) and not path.startswith(SKIP_PREFIXES)
 
 
+def is_quiet(status: Optional[int], path: str) -> bool:
+    """A 404 or 405 on a download route that isn't an expired result: from
+    outside, not kept (0.93.2)."""
+    return status in QUIET_STATUSES and not (status == 404 and path.startswith(KEPT_404_PREFIXES))
+
+
 def record_job_failure(store: Optional[DownloadFailures], job, error: str, *, app_name: str,
                        app_version: str = "") -> None:
     """From the app's finish_job when a background download fails. Never raises.
@@ -287,6 +304,8 @@ def register_download_failure_log(app, store: Optional[DownloadFailures], *, app
             resp.headers[KEPT_HEADER] = "kept"
             return resp
         bundle = request.environ.get(BUNDLE_ENVIRON)                  # a zip's own call to this file
+        if is_quiet(resp.status_code, request.path) and not isinstance(bundle, dict):
+            return resp                                               # a crawler's, not a failure (0.93.2)
         if is_testing() or (isinstance(bundle, dict) and bundle.get("testing")):
             if isinstance(bundle, dict):
                 bundle["recorded"] = True                             # nor the zip's own row

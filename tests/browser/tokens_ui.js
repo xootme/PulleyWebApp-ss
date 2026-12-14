@@ -3,7 +3,7 @@
 // needed; Node's built-in WebSocket speaks CDP directly.
 //
 // Needs a running app. With tokens on, a fresh log dir (the test expects a
-// new account with the 20-token signup grant) and no Resend key, so the
+// new account with the 10-token signup grant (cct_common 0.98.0)) and no Resend key, so the
 // sign-in link lands in <log dir>/server_errors.log:
 //
 //   TOKENS_ENABLED=1 PULLEY_LOG_DIR=<tmp> QUEUE_DISABLED=1 \
@@ -161,8 +161,8 @@ async function main() {
           return b.length === 1 && b[0].textContent === 'Continue with Google'
             && !!b[0].querySelector('svg.cct-oauth-icon')                  // Google's logo
             && b[0].getAttribute('href').startsWith('/account/oauth/google/start?next=%2F'); })()`));
-  check('sign-in dialog: offers 20 free tokens',
-        await js("document.querySelector('.cct-dialog .cct-dialog-offer')?.textContent === 'Get 20 free tokens when you sign up.'"));
+  check('sign-in dialog: offers 10 free tokens',
+        await js("document.querySelector('.cct-dialog .cct-dialog-offer')?.textContent === 'Get 10 free tokens when you sign up.'"));
   check('sign-in dialog: one expiry rule, reset by signing in',
         await js("[...document.querySelectorAll('.cct-dialog .cct-dialog-note')].some(n => n.textContent.includes('expire after 5 years without a sign-in') && n.textContent.includes('clock resets'))"));
   check('sign-in dialog: "or" before the email field',
@@ -177,8 +177,8 @@ async function main() {
   await js("window.__beforeSubmit = true; document.querySelector('button[type=submit]').click()");
   await waitFor('!window.__beforeSubmit && document.readyState === "complete"', 30000);   // the page it goes to
   await settled('signed in'); await js('window.cctTokens.ready');
-  check('signed in: header shows email and 20 tokens',
-        await js("document.querySelector('.cct-account-email')?.textContent === 'ui-test@example.com' && document.getElementById('cct-balance')?.textContent === '20 tokens'"));
+  check('signed in: header shows email and 10 tokens',
+        await js("document.querySelector('.cct-account-email')?.textContent === 'ui-test@example.com' && document.getElementById('cct-balance')?.textContent === '10 tokens'"));
   // Named shares (cct_common 0.61.0) ship off: no Share button and no My account menu.
   const shares = await js("[!!document.getElementById('cct-share'), !!document.getElementById('cct-account-menu')].join()");
   check(`named_shares off: the header has no Share and no account menu (${shares})`, shares === 'false,false');
@@ -188,13 +188,13 @@ async function main() {
   await js("document.getElementById('cct-balance').click()");
   await waitFor("document.querySelector('.cct-dialog-title')?.textContent === 'Your tokens'");
   check('balance click: token dialog shows the count',
-        await js("document.querySelector('.cct-token-count')?.textContent.trim() === '20 tokens'"));
+        await js("document.querySelector('.cct-token-count')?.textContent.trim() === '10 tokens'"));
   check('balance click: one expiry date',
         await js("/^Unused tokens expire \\w+ \\d+, \\d{4}$/.test(document.querySelector('.cct-token-expiry')?.textContent || '')"));
   check('balance click: says sign-ins push the date out',
         await js("[...document.querySelectorAll('.cct-dialog .cct-dialog-note')].some(n => n.textContent.includes('moves out every time you sign in') && n.textContent.includes('5 years'))"));
   check('balance click: free tokens are marked non-refundable',
-        await js("[...document.querySelectorAll('.cct-dialog .cct-dialog-note')].some(n => n.textContent.includes('20 of your tokens are free ones') && n.textContent.includes(\"can't be refunded\"))"));
+        await js("[...document.querySelectorAll('.cct-dialog .cct-dialog-note')].some(n => n.textContent.includes('10 of your tokens are free ones') && n.textContent.includes(\"can't be refunded\"))"));
   check('balance click: Buy tokens goes to the buy_url setting',
         await js("[...document.querySelectorAll('.cct-dialog .cct-btn')].some(b => b.textContent === 'Buy tokens') && cctTokens.buyUrl === 'https://cheapcadtools.com/account/buy'"),
         await js('cctTokens.buyUrl'));
@@ -214,7 +214,7 @@ async function main() {
   check('3D: everything ticked by default', await allTicked());
   check('3D: red note above the prices', await js("(() => { const n = document.querySelector('.cct-dl .cct-dl-costnote'); const t = document.querySelector('.cct-dl .cct-tier'); return !!n && n.textContent === 'Adding more complicated output files increases the token cost.' && getComputedStyle(n).color === 'rgb(192, 57, 43)' && !!(n.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING); })()"));
   check('3D: button shows 4 tokens', label === 'Download zip (4 tokens)', label);
-  check('3D: balance line 20 → 16', (await js("document.querySelector('.cct-dl-status').textContent")) === 'Balance: 20 → 16.');
+  check('3D: balance line 10 → 6', (await js("document.querySelector('.cct-dl-status').textContent")) === 'Balance: 10 → 6.');
   await tick('cct-fmt-step', false);
   check('untick STEP: 3 tokens', (await labelSettles()) === 'Download zip (3 tokens)');
   await tick('cct-fmt-stl', false);
@@ -252,14 +252,14 @@ async function main() {
   await waitJob();
   const h = (await history()).slice(0, (await history()).length - before);
   check('zip: exactly one spend of 4 for STEP', h.length === 1 && h[0].kind === 'spend' && h[0].amount === -4 && h[0].fmt === 'step', h);
-  check('balance 16', (await balance()) === 16);
+  check('balance 6', (await balance()) === 6);
   const names = newestZip();
   const ext = countExt(names);
   // one assembly file holds both pulleys and the belt (2026-10-06, small_step assemble)
   check('zip: STEP for both pulleys and the belt, as one assembly', ext.step === 1 && names.includes('HTD-3M-20T-30T.step'), names);
   check('zip: STL for both pulleys, belt and flange', ext.stl >= 4, names);
   check('zip: SVG and DXF for both pulleys and belt', ext.svg >= 3 && ext.dxf >= 3, names);
-  check('header shows 16 tokens', await waitFor("document.getElementById('cct-balance')?.textContent === '16 tokens'", 5000));
+  check('header shows 6 tokens', await waitFor("document.getElementById('cct-balance')?.textContent === '6 tokens'", 5000));
 
   label = await openWindow();
   check('same design again: already paid', label === 'Download zip (already paid)', label);

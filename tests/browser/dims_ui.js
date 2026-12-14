@@ -187,6 +187,43 @@ async function main() {
   check('…(b) gives pulley 1 those teeth, and 6 in mesh', (await js("document.getElementById('teeth').value")) === wantTeeth
     && meshQuiet, [wantTeeth, await drivePage(), await warnings()]);
 
+  // ── a decimal comma (B1, UXReview 2026-12-12; cct_common 0.96.1's cct_numbers.js) ──
+  // Typed key by key, as a person does: Chrome's number field drops a "," before any page
+  // script sees it, so "5,5" became a 55 mm bore.
+  const shown = id => js(`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').get.call(document.getElementById('${id}'))`);
+  const typed = [];
+  const typeIn = async (id, text) => {
+    // emptied first, as cct_common's own harness types (a person selects the field and types over it)
+    await js(`(() => { const e = document.getElementById('${id}'); e.blur(); e.value = ''; e.focus(); e.select(); })()`);
+    typed.length = 0;
+    for (const ch of text) {
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+      typed.push(await shown(id));
+    }
+    await js(`document.getElementById('${id}').blur()`);
+    await settle();
+  };
+  await load(BASE + '/?family=HTD&pitch=5M&teeth=20&bore=8');
+  await typeIn('bore', '5,5');
+  check('B1: "5,5" in Bore is 5.5 mm, not 55', (await shown('bore')) === '5.5'
+    && Number(await js("document.getElementById('bore').value")) === 5.5, await shown('bore'));
+  await js("(() => { const u = document.getElementById('units'); u.value = 'in'; u.dispatchEvent(new Event('change', {bubbles:true})); })()");
+  await settle();
+  // an inch bore under 1 in types too (the owner's "pulley inch bore b": clampBore reset a first "0"
+  // to 1 mm as it was typed)
+  const inch = async (text, want, mm) => {
+    await typeIn('bore', text);
+    check(`B1: inch "${text}" in Bore is ${want} in (${mm} mm)`, (await shown('bore')) === want
+      && Math.abs(Number(await js("document.getElementById('bore').value")) - mm) < 1e-6,
+      [await shown('bore'), await js("document.getElementById('bore').value"), [...typed]]);
+  };
+  await inch('1,5', '1.5', 38.1);
+  await inch('0,25', '0.25', 6.35);
+  await inch('0.5', '0.5', 12.7);
+  await js("(() => { const u = document.getElementById('units'); u.value = 'mm'; u.dispatchEvent(new Event('change', {bubbles:true})); })()");
+  await settle();
+
   // ── remembered open ──
   await js("document.getElementById('dims-details').open = true; rememberDimsOpen()");
   await load(BASE + '/');

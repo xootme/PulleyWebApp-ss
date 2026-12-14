@@ -362,7 +362,7 @@ _CSS = (
 def _doc(title: str, inner: str, status: int = 200):
     from flask import Response
     return Response(
-        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<meta name='referrer' content='no-referrer'><title>{html.escape(title)}</title>"
         f"<style>{_CSS}</style></head><body>{inner}</body></html>", status=status, mimetype="text/html")

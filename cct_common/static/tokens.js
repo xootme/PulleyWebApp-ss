@@ -91,6 +91,9 @@
 // hour (localStorage, the design's settings only) and the sign-in comes back
 // with ?cct_share=1, where the page puts the design back (cctApplyDesign) and
 // asks for the name. Shown only on a page with window.cctFullDesign.
+// A page may add its own note under the dialog's words (0.94.1):
+//   window.cctShareNote()         the note's text, or null for none; shown
+//                                 as plain text (.cct-share-note).
 //
 // Printer settings (0.41.0), while api/account says printer: {units,
 // print_compensation_mm} (each null for "the tool's default"). They're
@@ -115,6 +118,21 @@
 // The token dialog (0.36.0), while the newsletter_opt_in setting is on
 // (api/account says newsletter): the newsletter checkbox, as the person last
 // left it; a change saves at once (api/account/newsletter).
+//
+// "Save my designs to" (0.94.0, cct_common.save_to; the owner's "two storage
+// options"): one choice for every tool, "account" (My account) or "pc"
+// (This PC). cctTokens.saveTo is "pc" signed out, always; signed in, the
+// account's choice, or "account" until one is made. While the save_to
+// setting is off, api/account says none and saveTo signed in is "account".
+// cctTokens.setSaveTo(value) keeps it in the account (api/account/save_to)
+// and resolves true, or false where it can't be kept: signed out, "account"
+// needs a sign-in, and while the setting is off nothing is kept. The browser
+// keeps its own copy, localStorage "cct-save-to": the last choice this
+// browser saw, and "pc" chosen signed out (cctTokens.browserSaveTo).
+// cctTokens.saveToNote() (0.94.2) is the Save step's line for a signed-out
+// browser whose last choice was My account, else null: the app shows it with
+// a Sign in button (cctTokens.signIn()). The copy never changes where a save
+// goes; choosing This PC signed out (setSaveTo('pc')) ends the note.
 (function () {
   'use strict';
 
@@ -151,6 +169,7 @@
     newsletter: null,                 // api/account: {subscribed, since, label, label_version} while on
     accountPage: false,               // api/account: the account_page setting is on
     printer: null,                    // api/account: {units, print_compensation_mm} while on
+    saveTo: null,                     // api/account: "account" | "pc" while save_to is on (0.94.0)
     _designJson: null,
   };
 
@@ -170,7 +189,7 @@
     } else if (r.status === 401) {
       T.enabled = true; T.unavailable = false; T.signedIn = false; T.email = ''; T.balance = 0;
       T.savedDesigns = false; T.newsletter = null; T.accountPage = false; T.printer = null; T.rewards = null;
-      T.team = null;
+      T.team = null; T.saveTo = null;
     } else if (r.ok) {
       const d = await r.json();
       T.enabled = true; T.unavailable = false; T.signedIn = true;
@@ -186,6 +205,8 @@
       T.accountPage = !!d.account_page;
       T.rewards = d.rewards || null;
       T.printer = d.printer ? Object.freeze({ ...d.printer }) : null;
+      T.saveTo = SAVE_TO.includes(d.save_to) ? d.save_to : null;
+      if (T.saveTo) keepSaveTo(T.saveTo);
       applyPrinter();
     }
     render();
@@ -212,6 +233,44 @@
     if (typeof window.cctApplyPrinterSettings === 'function') {
       try { window.cctApplyPrinterSettings(T.printer); } catch (e) { /* the page's own; nothing to undo */ }
     }
+  }
+
+  // "Save my designs to" (0.94.0): the header's note says the rules.
+  const SAVE_TO = ['account', 'pc'];
+  const SAVE_TO_KEY = 'cct-save-to';
+  function browserSaveTo() {
+    try {
+      const v = localStorage.getItem(SAVE_TO_KEY);
+      return SAVE_TO.includes(v) ? v : null;
+    } catch (e) { return null; }            // no storage here: nothing kept
+  }
+  function keepSaveTo(v) {
+    try { localStorage.setItem(SAVE_TO_KEY, v); } catch (e) { /* a convenience only */ }
+  }
+  // Signed out, where this browser last saved to My account (the owner's
+  // "browser copy note as drafted", 2026-12-09): the Save step says so, with
+  // a Sign in button (cctTokens.signIn). It never changes where a save goes:
+  // signed out is always This PC. Only once the server has said "signed out"
+  // (not while it can't be reached, nor before it has answered).
+  const SAVE_TO_SIGNED_OUT = "You're signed out, so this saves to This PC. Sign in to save it to My account.";
+  function saveToNote() {
+    return T.enabled && !T.unavailable && !T.signedIn && browserSaveTo() === 'account' ? SAVE_TO_SIGNED_OUT : null;
+  }
+  function saveTo() {
+    return T.signedIn ? (T.saveTo || 'account') : 'pc';
+  }
+  async function setSaveTo(value) {
+    if (!SAVE_TO.includes(value)) throw new Error('Save my designs to is account or pc.');
+    if (!T.signedIn) {
+      if (value !== 'pc') return false;     // My account needs a sign-in
+      keepSaveTo('pc');
+      return true;
+    }
+    if (T.saveTo === null) return false;    // the save_to setting is off: nothing is kept
+    const d = await postJson(api('api/account/save_to'), { save_to: value });
+    T.saveTo = SAVE_TO.includes(d.save_to) ? d.save_to : T.saveTo;
+    keepSaveTo(T.saveTo);
+    return T.saveTo === value;
   }
 
   // One expiry rule for every token (cct_common.accounts): they end with the
@@ -370,10 +429,24 @@
     return shareDialog();
   }
 
+  // The app's own note under the Share dialog's words (0.94.1, the owner's
+  // "share note hook go", 2026-12-08; E-Box D149): window.cctShareNote()
+  // returns the text, or null for none. Shown as plain text (textContent),
+  // never as HTML. No function, null, blank, not text, or a throw: no note,
+  // and the dialog is as before.
+  function shareNote() {
+    if (typeof window.cctShareNote !== 'function') return null;
+    let t;
+    try { t = window.cctShareNote(); } catch (e) { return null; }
+    return typeof t === 'string' && t.trim() ? t.trim() : null;
+  }
+
   function shareDialog() {
     const body = el('div');
     body.append(el('p', 'cct-dialog-text',
       'Give it a name. It\'s kept in your account and only you can open it, from My account \u2192 My shares.'));
+    const note = shareNote();
+    if (note) body.append(el('p', 'cct-dialog-text cct-share-note', note));
     const label = el('label', 'cct-dialog-label', 'Name');
     label.htmlFor = 'cct-share-name';
     const input = el('input', 'cct-input');
@@ -1200,6 +1273,8 @@
     get accountPage() { return T.accountPage; },
     get printer() { return T.printer; },
     get namedShares() { return sharesOn(); },
+    get saveTo() { return saveTo(); },
+    setSaveTo, browserSaveTo, saveToNote,
     printCompensation: PRINT_COMPENSATION, clampCompensation,
     refresh, signIn, tokenDialog, prepare, withDesign, signal, watch, runExtras, handleRefusal,
     ensureDesign, quoteDesign, buyDialog, message, loadOffer, signupOffer, price, saveDesign, openSaved, openShared,

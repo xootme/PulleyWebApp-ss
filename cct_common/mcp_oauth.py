@@ -30,6 +30,17 @@ A token revoked here (/revoke, a refresh) is forgotten at once by the
 instance that served it; another instance may still take it until its own
 entry runs out, at most TOKEN_CACHE_S (the owner accepted that).
 
+Connection upkeep needs no database (0.92.1, the owner's "neon r1 go"): an
+AI app's initialize, server/discover, ping, tools/list, resources/list,
+prompts/list and notifications, sent with a bearer, are answered from that
+cache or, on a miss, with no lookup at all (upkeep_asgi marks the request;
+UPKEEP). They show only the public tool list, so a revoked token may still
+list it until its app stops asking (the owner accepted that). A tools/call
+is checked as above, and the app it reaches checks the session again, live.
+A request with no bearer still gets the 401 that starts sign-in. A token
+revoked on this instance is remembered as refused for TOKEN_CACHE_S, so its
+upkeep is refused here too.
+
 Both this and the accounts store must use the same database (DATABASE_URL):
 the gateway runs as its own service, the approval page in the apps.
 """
@@ -37,6 +48,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextvars
 import json
 import logging
 import secrets
@@ -51,6 +63,11 @@ from .sqlite_db import SqliteDB
 TOKEN_CACHE_S = 300             # 0.92.0: the owner's "ttl 5 min"
 TOUCH_EVERY_S = 3600            # a cached token's last_used_at, at most hourly
 TOKEN_CACHE_MAX = 10000         # entries per process; past it the expired go, then all
+# 0.92.1, the owner's "neon r1 go": an AI app's connection upkeep (and every
+# notifications/...) reads no database; see the module docstring.
+UPKEEP = frozenset({"initialize", "server/discover", "ping", "tools/list", "resources/list", "prompts/list"})
+UPKEEP_PEEK = 64 * 1024         # a body bigger than this is never upkeep: it's checked
+_UPKEEP = contextvars.ContextVar("cct_mcp_upkeep", default=False)
 
 SCOPE = "cct"
 CODE_TTL_S = 5 * 60          # an authorization code must be exchanged within this
@@ -280,10 +297,24 @@ class CCTOAuthProvider:
                 self._tokens.clear()
         self._tokens[key] = (until, value, session_id)
 
+    def cached_account(self, token: Optional[str]) -> Optional[str]:
+        """The account a token is for, if this instance remembers it; never
+        reads the database (the meter's _Who, 0.92.1)."""
+        hit = self._tokens.get(_hash(token)) if token else None
+        if hit is None or hit[1] is None or hit[0] <= self.accounts._clock():
+            return None
+        return hit[1].subject
+
     def _forget_session(self, session_id) -> None:
+        """Its tokens remembered as refused for TOKEN_CACHE_S (0.92.1), so this
+        instance's upkeep refuses them too, with no lookup."""
+        until = self.accounts._clock() + TOKEN_CACHE_S
         for k, v in list(self._tokens.items()):
             if v[2] == session_id:
-                self._tokens.pop(k, None)
+                self._tokens[k] = (until, None, session_id)
+
+    def _refuse(self, token: str, session_id=None) -> None:
+        self._remember(_hash(token), self.accounts._clock() + TOKEN_CACHE_S, None, session_id)
 
     # ── clients (RFC 7591 dynamic registration) ──────────────────────────
     async def get_client(self, client_id: str):
@@ -353,7 +384,7 @@ class CCTOAuthProvider:
         if info and info["kind"] == "device":
             refresh.revoke_for_session(token)            # 0.73.0: its refresh token goes too
             self.accounts.revoke_session(token)
-            self._tokens.pop(_hash(token), None)         # 0.92.0: not taken here again
+            self._refuse(token, info["id"])              # 0.92.0: not taken here again (refused, 0.92.1)
             self._forget_session(info["id"])
         else:
             refresh.revoke(token)                        # a refresh token: it and its session (0.73.0)
@@ -403,12 +434,18 @@ class CCTOAuthProvider:
 
     # ── the gateway checks every call's token here ───────────────────────
     async def load_access_token(self, token: str):
-        """Remembered for TOKEN_CACHE_S, found or not (0.92.0; see the module docstring)."""
+        """Remembered for TOKEN_CACHE_S, found or not (0.92.0; see the module
+        docstring). Connection upkeep takes the cache's answer or, on a miss,
+        none from the database (0.92.1): let through, and not remembered."""
         from mcp.server.auth.provider import AccessToken
         key, now = _hash(token), self.accounts._clock()
         hit = self._tokens.get(key)
         if hit is not None and hit[0] > now:
             return hit[1]
+        if not (token or "").strip():
+            return None                                  # a blank bearer is no token: the 401, no lookup
+        if _UPKEEP.get():                                # 0.92.1: no lookup for upkeep
+            return AccessToken(token=token, client_id="cct", scopes=[SCOPE])
         info = self.accounts.session_lookup(token, touch_every=TOUCH_EVERY_S)
         if not info or info["kind"] != "device":
             self._remember(key, now + TOKEN_CACHE_S, None, None)
@@ -426,7 +463,58 @@ class CCTOAuthProvider:
             return
         refresh.revoke_for_session(token.token)          # an access token: its refresh token goes too
         self.accounts.revoke_session(token.token)
-        self._tokens.pop(_hash(token.token), None)       # 0.92.0
+        self._refuse(token.token)                        # 0.92.0; refused, not just forgotten (0.92.1)
+
+
+# ── connection upkeep needs no database (0.92.1) ─────────────────────────
+
+def is_upkeep(body: bytes) -> bool:
+    """Whether a JSON-RPC body is one message of connection upkeep (UPKEEP or
+    a notification). A batch, a response or anything unreadable isn't."""
+    try:
+        msg = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    m = msg.get("method") if isinstance(msg, dict) else None
+    return isinstance(m, str) and (m in UPKEEP or m.startswith("notifications/"))
+
+
+def upkeep_asgi(app, paths):
+    """Around the gateway's ASGI app: a POST to one of `paths` that carries a
+    bearer has its body read first (up to UPKEEP_PEEK) and, when it is
+    upkeep, load_access_token is told so (_UPKEEP) for that request. The body
+    is handed on unchanged."""
+    paths = {p.rstrip("/") for p in paths}
+
+    async def wrapped(scope, receive, send):
+        if (scope["type"] != "http" or scope.get("method") != "POST"
+                or scope.get("path", "").rstrip("/") not in paths):
+            return await app(scope, receive, send)
+        auth = next((v for k, v in scope.get("headers", ()) if k.lower() == b"authorization"), b"")
+        if not auth[:7].lower() == b"bearer " or not auth[7:].strip():
+            return await app(scope, receive, send)       # no bearer: the 401, as before
+        held, size = [], 0
+        while True:
+            m = await receive()
+            held.append(m)
+            if m.get("type") != "http.request":
+                break
+            size += len(m.get("body", b""))
+            if not m.get("more_body") or size > UPKEEP_PEEK:
+                break
+        last = held[-1]
+        upkeep = (last.get("type") == "http.request" and not last.get("more_body") and size <= UPKEEP_PEEK
+                  and is_upkeep(b"".join(x.get("body", b"") for x in held)))
+
+        async def replay():
+            return held.pop(0) if held else await receive()
+
+        mark = _UPKEEP.set(upkeep)
+        try:
+            await app(scope, replay, send)
+        finally:
+            _UPKEEP.reset(mark)
+    return wrapped
 
 
 # ── /token: either way of sending the secret (0.56.7) ────────────────────
