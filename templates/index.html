@@ -3915,6 +3915,16 @@ let threeScene    = null;
 let threeCamera   = null;
 let threeControls = null;
 const VIEW_DIR    = [0.55, -0.9, 0.65];   // the default and Oblique view's direction
+
+// Leaving the page for good (not into the back/forward cache): release the 3D view's WebGL
+// context at once. The viewer draws every frame, hidden or not, and on software WebGL (a browser
+// with no GPU, the harnesses' Chrome) the next page waited 35-50 s for Chrome to work off a heavy
+// design's frames (roundtrip_ui's design 1007, 2026-12-13: 2.0 s with the context released; the
+// owner's "pulley impossible a"). tests/test_leave_releases_webgl.py holds it.
+function _releaseGlOnLeave(e) {
+  if (!e.persisted && threeRenderer) threeRenderer.forceContextLoss();
+}
+window.addEventListener('pagehide', _releaseGlOnLeave);
 let threeModel    = null;
 let threeModel2   = null;
 let threeBelt     = null;

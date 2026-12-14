@@ -3176,7 +3176,18 @@ def api_preview_stl():
     except Exception as e:
         import traceback
         app.logger.error('STL preview failed:\n%s', traceback.format_exc())
-        return _api_error(f'Error generating STL preview: {e}')
+        return _api_error(_why_no_preview(request.args) or f'Error generating STL preview: {e}')
+
+
+def _why_no_preview(args):
+    """A preview that can't be built because the bore (its keyway, a spline) is past the tooth
+    root says so in the check's own words, not the mesh library's ("Vertices must be (n,2)": the
+    owner's "pulley impossible a", 2026-12-13). None when the check names no such reason."""
+    try:
+        why = [w for w in _dimensions(args).get('warnings', []) if 'root' in w]
+    except Exception:
+        return None
+    return ' '.join(why) or None
 
 
 def _belt_motion_json(family, pitch, z1, z2, place):

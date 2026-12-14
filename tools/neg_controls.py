@@ -480,6 +480,25 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "'no reason given'})\")\n        return 2", "'no reason given'})\")\n        return 1"),
     "health: names the running small_step": (AP,
         "small_step='.'.join(map(str, ss)) if any(ss) else None,", "small_step=None,"),
+    # the owner's "pulley impossible a", 2026-12-13: leaving the page releases the WebGL context
+    "leave: the page releases WebGL when it is left": ("templates/index.html",
+        "window.addEventListener('pagehide', _releaseGlOnLeave);\n", "\n",
+        {"catcher": "tests/test_leave_releases_webgl.py::test_the_page_listens_for_leaving"}),
+    "leave: the back/forward cache keeps the 3D view": ("templates/index.html",
+        "  if (!e.persisted && threeRenderer) threeRenderer.forceContextLoss();", "  if (threeRenderer) threeRenderer.forceContextLoss();",
+        {"catcher": "tests/test_leave_releases_webgl.py::test_leaving_for_good_releases_the_context_and_the_cache_keeps_it"}),
+    "preview: a bore past the root refuses in the check's words": ("app.py",
+        "        return _api_error(_why_no_preview(request.args) or f'Error generating STL preview: {e}')",
+        "        return _api_error(f'Error generating STL preview: {e}')",
+        {"catcher": "tests/test_preview_refusal_words.py::test_a_bore_past_the_root_refuses_in_the_checks_words"}),
+    # the owner's "pulley roundtrip a", 2026-12-13: roundtrip_ui's downloads go through curl.exe, not node
+    "roundtrip: node opens no download socket of its own": ("tests/browser/roundtrip_ui.js",
+        "const { requestTracker, settle } = require('./lib/stall_report');\n",
+        "const { requestTracker, settle } = require('./lib/stall_report');\nconst http = require('http');\n",
+        {"catcher": "tests/test_roundtrip_get.py::test_node_opens_no_socket_of_its_own"}),
+    "roundtrip: curl's answer is read back whole": ("tests/browser/roundtrip_ui.js",
+        "      try { buf = fs.readFileSync(file); }", "      try { buf = fs.readFileSync(file).subarray(1); }",
+        {"catcher": "tests/test_roundtrip_get.py::test_its_get_brings_back_status_and_bytes_through_curl"}),
 }
 
 

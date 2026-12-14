@@ -20,24 +20,34 @@
 //   node tests/browser/roundtrip_ui.js http://127.0.0.1:5198 [--designs 20] [--seed 1] [--steps 30] [--first 0]
 // --first: the first design's number, so tools/harnesses.py can give each lane a slice of the
 // same designs (seed × 1000 + its number, as one run makes them).
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const http = require('http');
 const { requestTracker, settle } = require('./lib/stall_report');
 
-// The app's answers through node's http, a connection each: Node 24.20's fetch (undici) still
-// crashed on `assert(!this.paused)` when a download's connection closed mid-read, with every
-// body read (nights of 2026-10-26 and 10-28, both near design 1007).
+// The app's answers come through curl.exe, a process each, never through node itself: node
+// died mid-download with its fetch (undici's `assert(!this.paused)`, nights of 2026-10-26 and
+// 10-28) and then with its own http (exit 0xC0000409, no message: 11-02, 11-15, and 2 of 3 lanes
+// on 2026-12-13, each the second its server logged a /download/ request). Node 24's known
+// fail-fast with its own sockets under load (Sprocket: 8 of 40 runs, 0 of 40 without); the
+// owner's "pulley roundtrip a". tests/test_roundtrip_get.py holds it.
+// begin get
+const CURL = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'curl.exe');
+let gets = 0;
 const get = url => new Promise((resolve, reject) => {
-  http.get(url, { agent: false }, res => {
-    const chunks = [];
-    res.on('data', c => chunks.push(c));
-    res.on('end', () => resolve({ status: res.statusCode, buf: Buffer.concat(chunks) }));
-    res.on('error', reject);
-  }).on('error', reject);
+  const file = path.join(os.tmpdir(), `roundtrip-get-${process.pid}-${++gets}.bin`);
+  // -g: the query's [ ] are text; no -f: a 4xx body comes back too, as node's did
+  execFile(CURL, ['-s', '-S', '-g', '--max-time', '900', '-o', file, '-w', '%{http_code}', url],
+    { windowsHide: true }, (err, stdout, stderr) => {
+      let buf = Buffer.alloc(0);
+      try { buf = fs.readFileSync(file); } catch (e) { /* an empty answer writes no file */ }
+      fs.rmSync(file, { force: true });
+      if (err) return reject(new Error(`curl ${url}: ${(stderr || err.message).trim()}`));
+      resolve({ status: Number(stdout), buf });
+    });
 });
+// end get
 
 const BASE = process.argv[2];
 const arg = (name, dflt) => { const i = process.argv.indexOf(name); return i > 0 ? +process.argv[i + 1] : dflt; };
