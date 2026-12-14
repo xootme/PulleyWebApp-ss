@@ -565,6 +565,9 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "roundtrip: curl's answer is read back whole": ("tests/browser/roundtrip_ui.js",
         "      try { buf = fs.readFileSync(file); }", "      try { buf = fs.readFileSync(file).subarray(1); }",
         {"catcher": "tests/test_roundtrip_get.py::test_its_get_brings_back_status_and_bytes_through_curl"}),
+    # what Cloud Run installs is what the tests ran (manifold3d 4.0.0, the night of 2026-12-13)
+    "deploy: manifold3d stays below 4": ("requirements.txt", "manifold3d>=3.0,<4\n", "manifold3d>=3.0\n",
+        {"catcher": "tests/test_requirements.py::test_manifold3d_stays_below_4"}),
 }
 
 
