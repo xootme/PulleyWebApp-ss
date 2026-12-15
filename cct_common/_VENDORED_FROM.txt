@@ -1,4 +1,4 @@
 Vendored from C:\Users\cmyer\Documents\cct_common
-cct_common version: 0.99.0
-source commit: 1339b82582c7e4ea74dc089c4e4f3c6979a1f40b
+cct_common version: 0.100.1
+source commit: ac008807ea2f24c8567b3ddcb3ccc9334a956f7a
 Run sync_cct_common.py (repo root) to refresh.

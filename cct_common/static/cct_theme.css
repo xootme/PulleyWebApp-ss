@@ -36,6 +36,8 @@
   --cct-text:         #1a1a1a;
   --cct-muted:        #888888;
   --cct-error:        #dc2626;
+  --cct-fix:          #b91c1c;   /* Auto-fix buttons and warning text (0.100.0, docs/FORMATTING.md) */
+  --cct-fix-dark:     #991b1b;
   --cct-font: "Segoe UI", Arial, sans-serif;
 }
 
@@ -70,19 +72,7 @@
 }
 
 /* ── Buttons ──────────────────────────────────────────────────────── */
-.cct-btn-primary {
-  padding: 9px;
-  background: var(--cct-accent);
-  color: #fff;
-  border: none;
-  border-radius: 5px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  letter-spacing: 0.3px;
-  transition: background 0.15s;
-}
-.cct-btn-primary:hover { background: var(--cct-accent-dark); }
+/* .cct-btn-primary is defined once, after .cct-btn below (0.100.0, S3). */
 .cct-btn-secondary {
   padding: 9px;
   background: var(--cct-brand-red);
@@ -239,7 +229,13 @@
 .cct-btn              { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 4px; border: 1px solid #c8c8c8;
                         background: #fff; color: #333; cursor: pointer; }
 .cct-btn:hover        { filter: brightness(0.96); }
-.cct-btn-primary      { background: #0078d4; border-color: #0078d4; color: #fff; }
+/* 0.100.0 (S3, the owner's "ebox buttons a"): the one .cct-btn-primary, the standard dialog-OK look
+   on its own (docs/FORMATTING.md section 5). With .cct-btn it computes exactly as before; alone (E-Box's
+   main buttons) it no longer has the old 9px, radius 5, bold variant: those move to .btn-download. */
+.cct-btn-primary      { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 4px;
+                        border: 1px solid var(--cct-accent); background: var(--cct-accent); color: #fff;
+                        cursor: pointer; letter-spacing: 0.3px; transition: background 0.15s; }
+.cct-btn-primary:hover { background: var(--cct-accent-dark); }
 .cct-btn-link         { background: none; border: none; padding: 0; text-decoration: underline; }
 
 .cct-dialog-overlay   { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 10002;
@@ -317,4 +313,19 @@
 .cct-autofix[hidden]  { display: none; }
 .cct-autofix-option   { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
 .cct-autofix-btn      { flex: none; }
+/* 0.100.0 (S1, the owner's "format 1 yes", docs/FORMATTING.md): the red Auto-fix look is
+   .cct-autofix-btn's own, so every app's Auto-fix looks like Pulley's with no rule of its
+   own. .spoke-fit-btn, the name it had (cct_layout.css), stays as an alias. An app's own
+   class beside it (buttonClass) still wins where it sets a property. */
+.cct-autofix-btn, .spoke-fit-btn { width: auto; padding: 3px 12px; font-size: 12px; font-weight: 600; color: #fff;
+                        background: var(--cct-fix); border: none; border-radius: 4px; cursor: pointer; }
+.cct-autofix-btn:hover, .spoke-fit-btn:hover { background: var(--cct-fix-dark); }
+
+/* ── The Motor card (static/cct_motors.js; 0.100.0, UXReview's MM3): its Specs button as the
+   mode bar's info buttons, its "Edit figures" fold small and grey. ── */
+.cct-motor-actions    { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 12px; }
+.cct-motor-specs-btn  { padding: 3px 10px; font: inherit; font-size: 12px; background: #eef5fc; border: 1px solid #90b8db;
+                        border-radius: 4px; cursor: pointer; color: var(--cct-accent); white-space: nowrap; }
+.cct-motor-specs-btn:hover { background: var(--cct-accent); border-color: var(--cct-accent); color: #fff; }
+.cct-motor-details > summary { margin-top: 8px; cursor: pointer; font-size: 12px; color: #555; }
 .cct-autofix-changes  { color: var(--cct-text); font-family: var(--cct-font); font-size: 0.9em; }

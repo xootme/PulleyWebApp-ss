@@ -29,6 +29,17 @@ main { display: flex; flex: 1; gap: 0; overflow: hidden; min-height: 0; }
 label { display: block; font-size: 12px; font-weight: 500; color: #444; margin-top: 8px; margin-bottom: 3px; }
 select, input[type="number"] { width: 100%; padding: 6px 8px; border: 1px solid #c8d0db; border-radius: 4px; font-size: 13px; background: #fff; color: #1a1a1a; appearance: none; }
 select:focus, input[type="number"]:focus { outline: none; border-color: #0078d4; box-shadow: 0 0 0 2px rgba(0,120,212,0.15); }
+/* 0.100.0 (S2, docs/FORMATTING.md): text boxes look like the number boxes, and a bare
+   <button> (no class) in the panels, the mode bar or the drawing column looks like .cct-btn
+   rather than the browser's own grey outset button. */
+input[type="text"] { width: 100%; padding: 6px 8px; border: 1px solid #c8d0db; border-radius: 4px; font-size: 13px; background: #fff; color: #1a1a1a; appearance: none; }
+input[type="text"]:focus { outline: none; border-color: #0078d4; box-shadow: 0 0 0 2px rgba(0,120,212,0.15); }
+:where(.controls-panel, .drive-bar, .preview-panel) button:not([class]) { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 4px; border: 1px solid #c8c8c8; background: #fff; color: #333; cursor: pointer; }
+:where(.controls-panel, .drive-bar, .preview-panel) button:not([class]):hover:not(:disabled) { filter: brightness(0.96); }
+/* disabled: a text box keeps Chrome's own disabled colours (UXReview, DowelFrame's #move_dist), a bare
+   button .cct-btn's dimming */
+input[type="text"]:disabled { background: rgba(239, 239, 239, 0.3); color: #545454; cursor: default; }
+:where(.controls-panel, .drive-bar, .preview-panel) button:not([class]):disabled { opacity: 0.55; cursor: default; }
 .info-row { font-size: 11px; color: #666; margin-top: 6px; }
 .preset-info { font-size: 11px; color: #888; margin-top: 2px; height: 14px; }
 .toggle-row { margin-top: 10px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
@@ -71,6 +82,10 @@ select:focus, input[type="number"]:focus { outline: none; border-color: #0078d4;
 .mode3d input:checked ~ .mode3d-switch { background: #5ee0ff; }
 .mode3d input:checked ~ .mode3d-switch::after { left: 16px; }
 .mode3d input:focus-visible ~ .mode3d-switch { outline: 2px solid #fff; outline-offset: 2px; }
+/* 0.100.0 (the owner's "3 outline"): .mode3d-pic, any app's own outline picture of its part, with
+   .mode3d-pulley's look (grey and faded in 2D, full colour in 3D). .mode3d-pulley stays. */
+.mode3d-pic { display: block; height: 26px; width: auto; filter: grayscale(1) contrast(0.8); opacity: 0.75; transition: filter 0.3s, opacity 0.3s; pointer-events: none; }
+.mode3d input:checked ~ .mode3d-pic { filter: none; opacity: 1; }
 .drive-spacing { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #444; }
 .drive-spacing label { margin: 0; font-size: 12px; font-weight: 500; color: #444; white-space: nowrap; }
 .drive-spacing input[type="number"] { width: 90px; padding: 4px 6px; font-size: 12px; }
@@ -135,6 +150,16 @@ body:not(.feature-build) .fb-3d { display: none !important; }
 .dims th { color: #888; font-weight: 600; }
 .dims td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .warn-row { display: flex; align-items: flex-start; gap: 10px; }
+/* 0.100.0 (the owner's "pairs a"): a label beside its box, only in these.
+   .cct-pair: a short label and its box on one line (Sprocket's Family / Size); several pairs may share it
+   (Pulley's Family | Pitch). .cct-pair-row: a label that fills the line with a small box at the right
+   (Sprocket's measured-chain and hub fields). */
+.cct-pair { display: flex; align-items: center; gap: 8px; }
+.cct-pair + .cct-pair { margin-top: 6px; }
+.cct-pair > label, .cct-pair-row > label { margin: 0; }
+.cct-pair-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.cct-pair-row > label { flex: 1; }
+.cct-pair-row > .cct-pair-box { width: 84px; flex: none; }
 label.has-picture { cursor: help; text-decoration: underline dotted #94a3b8; text-underline-offset: 3px; }
 .feature-pic { position: fixed; z-index: 2000; width: auto; max-width: min(1000px, calc(100vw - 24px)); padding: 6px; background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; box-shadow: 0 8px 28px rgba(15, 23, 42, 0.28); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 0.12s ease; }
 .feature-pic.open { opacity: 1; visibility: visible; }

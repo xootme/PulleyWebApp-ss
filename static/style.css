@@ -122,11 +122,11 @@ input.input-out-of-range {
 }
 .import-file-input:focus { outline: none; border-color: #0078d4; }
 
-/* ── Token account box and dialogs (static/tokens.js) ── */
-.cct-account          { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; }
-.cct-account-balance  { background: rgba(255,255,255,0.18); border-radius: 12px; padding: 3px 10px; font-weight: 600;
-                        border: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
-/* The CCT dialogs, buttons and the Download window (.cct-dialog, .cct-btn, .cct-dl, …)
+/* ── Token account box and dialogs (static/cct/tokens.js) ── */
+/* The account box (.cct-account, .cct-account-balance, …) is cct_theme.css's as it ships: an app
+   restates no shared selector (the CCT formatting standard, cct_common 0.100.0; the owner's
+   "pulley account a", 2026-12-14). tests/test_shared_css_not_restated.py.
+   The CCT dialogs, buttons and the Download window (.cct-dialog, .cct-btn, .cct-dl, …)
    come from cct_theme.css (cct_common): one copy for every app. */
 
 /* Preview area while the first preview loads (a cold server can take a few seconds). */

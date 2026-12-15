@@ -623,6 +623,12 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         '  <link rel="stylesheet" href="/static/cct/cct_fonts.css">\n',
         '  <link rel="stylesheet" href="/static/cct/cct_fonts.css">\n  <link rel="preconnect" href="https://fonts.gstatic.com">\n',
         {"catcher": "tests/test_self_hosted_fonts.py::test_the_page_asks_nothing_of_google_fonts"}),
+    # the CCT formatting standard (cct_common 0.100.0; the owner's "pulley account a", 2026-12-14):
+    # style.css restates no shared selector
+    "css: style.css restates no shared selector": ("static/style.css",
+        "/* ── Token account box and dialogs (static/cct/tokens.js) ── */\n",
+        "/* ── Token account box and dialogs (static/cct/tokens.js) ── */\n.cct-account { margin-left: auto; }\n",
+        {"catcher": "tests/test_shared_css_not_restated.py::test_the_apps_css_restates_no_shared_selector"}),
 }
 
 

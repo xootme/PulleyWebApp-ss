@@ -258,6 +258,32 @@ async function main() {
     return { upper: cs.textTransform, colour: cs.color }; })()`);
   check('row 30: Dimensions heading as the cards\'', dims.upper === 'uppercase' && dims.colour === 'rgb(0, 120, 212)', dims);
 
+  // ── 8. the CCT formatting standard (cct_common 0.100.0's format_check.js), on the desktop
+  // and at a 390 px phone. An allow names a known item, not a whole id: any other finding under
+  // an allowed id still fails.
+  const { formatCheck, formatLines } = require('../../cct_common/testing/format_check.js');
+  const KNOWN = {   // id -> [what it allows, the items' words]; campaign 2026-12-15-formatting-standard-0100-sync
+    labels: ['Family and Pitch labels sit beside their boxes: .cct-pair waits on the owner\'s before/after',
+             [/^label\.has-picture "Family" for select#family /, /^label\.has-picture "Pitch" for select#pitch /]],
+    phone: ['the page is wider than a 390 px phone: known at 0.100.0, not yet fixed',
+            [/^the page is \d+ px wide on a 390 px screen$/]],
+    titlebar: ['the title bar on a phone: known at 0.100.0, not yet fixed', [/^the title bar is [\d.]+ px high, not 54 ± 2$/]],
+  };
+  const fmt = async (where, ids, phone) => {
+    const allow = Object.fromEntries(ids.map(id => [id, KNOWN[id][0]]));
+    const res = await formatCheck({ evaluate: expr => js(expr) }, { allow, phone });
+    for (const line of formatLines(res)) console.log(`  [${where}]${line}`);
+    const unknown = res.allowed.filter(f => !KNOWN[f.id][1].some(re => re.test(f.what)));
+    check(`format (${where}): the page follows the CCT formatting standard`, res.findings.length === 0, res.findings);
+    check(`format (${where}): what it allows is only the known items`, unknown.length === 0, unknown);
+  };
+  await fmt('desktop', ['labels'], false);
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await send('Page.navigate', { url: BASE + '/' });
+  await settled('the page at 390 px');
+  await fmt('phone', ['labels', 'phone', 'titlebar'], true);
+  await send('Emulation.clearDeviceMetricsOverride');
+
   check('no page errors', errors.length === 0, errors);
   finish(errors);
   ws.close(); chrome.kill();

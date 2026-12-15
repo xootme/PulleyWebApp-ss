@@ -41,6 +41,7 @@ Durability and concurrency (see PulleyWebApp-ss ADR-008 "data safety"):
 from __future__ import annotations
 
 import atexit
+import logging
 import os
 import re
 import sqlite3
@@ -101,6 +102,31 @@ _PENDING: dict = {}
 _WARM: set = set()
 _SCHEMA_DONE: set = set()
 _SCHEMA_LOCK = threading.RLock()
+
+# 0.100.1 (the owner's "neon a", 2026-12-14): the schema's first run in a
+# process may meet a connection the database broke while it woke (Neon after
+# a suspend; ebox-test exited 1 at start on one). Waits before each retry, on
+# a fresh pooled connection: the broken one is discarded, never handed out.
+_SCHEMA_RETRY_S = (0.5, 1, 2, 4)
+_LOG = logging.getLogger(__name__)
+
+
+def _broken_connection(exc: BaseException) -> bool:
+    """A connection the database or the network broke, worth another try: an
+    OperationalError with no SQLSTATE (libpq's own: closed, reset, SSL,
+    refused), a connection exception (08xxx), or the server shutting down or
+    starting (57P01-57P03). Never an error a statement caused, though some
+    are OperationalErrors too (57014 canceled, 40001, 40P01), and never the
+    pool's own timeout, which has waited already."""
+    try:
+        import psycopg
+        from psycopg_pool import PoolTimeout
+    except ImportError:                      # no Postgres driver: nothing of Postgres to retry
+        return False
+    if not isinstance(exc, psycopg.OperationalError) or isinstance(exc, PoolTimeout):
+        return False
+    state = getattr(exc, "sqlstate", None)
+    return state is None or state.startswith("08") or state in ("57P01", "57P02", "57P03")
 forksafe.renew_after_fork(globals(), "_SCHEMA_LOCK", factory=threading.RLock)
 
 
@@ -319,9 +345,19 @@ class SqliteDB:
                     if (self.path, stmt) not in _SCHEMA_DONE and stmt not in todo:
                         todo.append(stmt)
             if todo:
-                with self._pg_write() as db:          # on an error all stays pending, for the next use
-                    for stmt in todo:
-                        db.execute(stmt)
+                for wait in (*_SCHEMA_RETRY_S, None):
+                    try:
+                        with self._pg_write() as db:  # on an error all stays pending, for the next use
+                            for stmt in todo:
+                                db.execute(stmt)
+                        break
+                    except Exception as exc:
+                        if wait is None or not _broken_connection(exc):
+                            raise
+                        # the class and state only: a message may name the host
+                        _LOG.warning("cct_common: the schema's connection broke (%s, %s); again in %s s",
+                                     type(exc).__name__, getattr(exc, "sqlstate", None), wait)
+                        time.sleep(wait)
                 _SCHEMA_DONE.update((self.path, s) for s in todo)
             for st in stores:
                 st._schema_pending = []
