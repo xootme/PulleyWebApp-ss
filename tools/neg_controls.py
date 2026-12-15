@@ -520,6 +520,13 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "worker: pcb importer's bare slug gets its trailing slash": ("site/worker-cloudrun.js",
         "      return Response.redirect(`${url.origin}/tools/pcb-importer/${url.search}`, 301);",
         "      return Response.redirect(`${url.origin}/tools/pcb-importer/`, 301);"),
+    # Motor Mount Designer's launch (the owner's "Release and deploy tonight", 2026-12-15)
+    "worker: motor mounts goes to its service": ("site/worker-cloudrun.js",
+        "      return toApp(request, env, MOTORMOUNTS, path.slice('/tools/motor-mounts'.length), url);",
+        "      return toApp(request, env, MOTORMOUNTS, path, url);"),
+    "worker: motor mounts' bare slug gets its trailing slash": ("site/worker-cloudrun.js",
+        "      return Response.redirect(`${url.origin}/tools/motor-mounts/${url.search}`, 301);",
+        "      return Response.redirect(`${url.origin}/tools/motor-mounts/`, 301);"),
     # a spline or hex bore's top ring starts off on the page, as in the connector (the owner's
     # "ring default off", 2026-12-04)
     "ring: the top ring box starts unticked": ("templates/index.html",

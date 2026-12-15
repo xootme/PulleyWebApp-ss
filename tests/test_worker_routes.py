@@ -34,6 +34,13 @@ ROUTES = [   # path -> (the service, the path it gets) or a 301's Location
     ('/tools/printed-bearings/', ('printedbearing', '/')),
     ('/tools/printed-bearings/api/v1/describe?x=1', ('printedbearing', '/api/v1/describe?x=1')),
     ('/tools/printed-bearings/static/app.js', ('printedbearing', '/static/app.js')),
+    ('/tools/motor-mounts', 'https://cheapcadtools.com/tools/motor-mounts/'),
+    ('/tools/motor-mounts?x=1', 'https://cheapcadtools.com/tools/motor-mounts/?x=1'),
+    ('/tools/motor-mounts/', ('motormount', '/')),
+    ('/tools/motor-mounts/api/health', ('motormount', '/api/health')),
+    ('/tools/motor-mounts/api/v1/describe?x=1', ('motormount', '/api/v1/describe?x=1')),
+    ('/tools/motor-mounts/static/app.js', ('motormount', '/static/app.js')),
+    ('/tools/motor-mount/', None),                 # a near miss of the slug
     ('/tools/ebox', 'https://cheapcadtools.com/tools/ebox/'),
     ('/tools/ebox?invite=x', 'https://cheapcadtools.com/tools/ebox/?invite=x'),
     ('/tools/ebox/', ('ebox-test', '/')),

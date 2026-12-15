@@ -19,6 +19,9 @@ const GEARBELTCHAIN = 'https://gearbeltchain-925396938485.us-central1.run.app';
 // Printed Bearing Designer (PrintedBearingWebApp): relative URLs too, wholly under
 // /tools/printed-bearings/ (its ADR-008, the owner's launch 2026-11-16).
 const PRINTEDBEARINGS = 'https://printedbearing-925396938485.us-central1.run.app';
+// Motor Mount Designer (MotorMountWebApp): relative URLs too, wholly under /tools/motor-mounts/
+// (the owner's "Release and deploy tonight", 2026-12-15). The address follows from the service name.
+const MOTORMOUNTS = 'https://motormount-925396938485.us-central1.run.app';
 // E-Box Designer's invite-only private test (the owner's "private test go", 2026-12-03): relative
 // URLs, wholly under /tools/ebox/. Cloudflare Access (policy "E-Box testers", one-time PIN) guards
 // the path, so only invited testers reach ebox-test.
@@ -87,6 +90,12 @@ export default {
     }
     if (path.startsWith('/tools/printed-bearings/')) {
       return toApp(request, env, PRINTEDBEARINGS, path.slice('/tools/printed-bearings'.length), url);
+    }
+    if (path === '/tools/motor-mounts') {
+      return Response.redirect(`${url.origin}/tools/motor-mounts/${url.search}`, 301);
+    }
+    if (path.startsWith('/tools/motor-mounts/')) {
+      return toApp(request, env, MOTORMOUNTS, path.slice('/tools/motor-mounts'.length), url);
     }
     if (path === '/tools/ebox') {
       return Response.redirect(`${url.origin}/tools/ebox/${url.search}`, 301);
