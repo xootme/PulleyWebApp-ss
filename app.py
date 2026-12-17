@@ -662,12 +662,31 @@ def _count_request():
 # reads it, with the page's label, its field and a value the Auto-fix can type in
 # (geometry/labels.py; the owner, 2026-10-21). The downloads too: a link once drew a 32 m
 # pulley, and text in a number gave Python's own message.
-_SETTINGS_CHECKED = ('/api/dimensions',)   # the previews answer an <img>: always a picture
+# The 2D previews answer an <img>: always a picture. The 3D preview is fetched, and a 400 there
+# leaves the view empty while /api/dimensions names the setting.
+_SETTINGS_CHECKED = ('/api/dimensions', '/api/preview-stl')
+# The downloads that take the design as JSON: the page's STEP jobs (the design is the body) and
+# the add-ins' (under "params"). Checked as the links are, before a job starts or a trial
+# download is counted: inf or nan once failed a job, or answered 500, with Python's words
+# (Gear's report, 2026-12-16; the owner's "a").
+_JSON_SETTINGS_CHECKED = {'/api/download/step-async': None, '/api/download/all-step-async': None,
+                          '/api/download/stl': 'params', '/api/download/step': 'params',
+                          '/api/download/dxf': 'params'}
 
 
 @app.before_request
 def _refuse_bad_settings():
     path = request.path
+    if path in _JSON_SETTINGS_CHECKED and request.method == 'POST':
+        body = request.get_json(silent=True)
+        under = _JSON_SETTINGS_CHECKED[path]
+        design = body.get(under) if under and isinstance(body, dict) else body
+        if isinstance(design, dict):
+            try:
+                _labels.check(design)
+            except _labels.SettingError as e:
+                return jsonify(error=str(e), field=e.field, fix=e.fix), 400
+        return None
     if path in _SETTINGS_CHECKED or (path.startswith('/download/') and not path.startswith('/download/result/')):
         try:
             _labels.check(request.values)
@@ -2965,7 +2984,11 @@ def _parse_hub_params(args, prefix=''):
     hub_od       = max(0.0, num('hub_od'))
     hub_height   = max(0.0, num('hub_height'))
     screw_dia    = max(0.0, num('hub_screw_dia'))
-    screw_count  = max(0,   int(num('hub_screw_count')))
+    count        = num('hub_screw_count')
+    # a hub takes 0 to 2 screws; inf, 1e309 or nan is none, not an OverflowError out of int()
+    # (Gear's report, 2026-12-16; the owner's "a"). The STL drew at most 2 already; the STEP
+    # worker took the count as it came.
+    screw_count  = min(2, max(0, int(count))) if math.isfinite(count) else 0
     captured_nut = args.get(f'{prefix}hub_captured_nut', '0') == '1'
     flat_depth   = max(0.0, num('hub_flat_depth'))
     keyway_w     = max(0.0, num('hub_keyway_w'))
@@ -5232,11 +5255,9 @@ def api_download_step():
                        headers={'Content-Disposition': f'attachment; filename="{fname}"'})
 
     except Exception as e:
-        import traceback
-        return jsonify({
-            'error': str(e),
-            'traceback': traceback.format_exc()
-        }), 500
+        # the traceback goes to the log, not to the caller: it named the server's files
+        app.logger.exception('add-in STEP download failed')
+        return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/download/dxf', methods=['POST'])
@@ -5280,11 +5301,9 @@ def api_download_dxf():
                        headers={'Content-Disposition': f'attachment; filename="{fname}"'})
 
     except Exception as e:
-        import traceback
-        return jsonify({
-            'error': str(e),
-            'traceback': traceback.format_exc()
-        }), 500
+        # the traceback goes to the log, not to the caller: it named the server's files
+        app.logger.exception('add-in DXF download failed')
+        return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/download/stl', methods=['POST'])
@@ -5338,11 +5357,9 @@ def api_download_stl():
                        headers={'Content-Disposition': f'attachment; filename="{fname}"'})
 
     except Exception as e:
-        import traceback
-        return jsonify({
-            'error': str(e),
-            'traceback': traceback.format_exc()
-        }), 500
+        # the traceback goes to the log, not to the caller: it named the server's files
+        app.logger.exception('add-in STL download failed')
+        return jsonify({'error': str(e)}), 500
 
 
 @_queue_route('/queue')
@@ -5358,6 +5375,16 @@ from cct_common.flask_caching import (
 )
 register_shutdown_route(app)  # POST /api/shutdown — see cct_common/flask_shutdown.py
 register_live_reload(app)  # /api/_boot_id + /_cct_live_reload.js — see cct_common/live_reload.py
+
+
+@app.context_processor
+def _live_reload_tag():
+    """The page asks for the live-reload script on the dev server only. On Cloud Run (K_SERVICE)
+    its root path missed /tools/pulleys/ and fetched the website's 404 page on every load; run
+    there, it would reload a visitor's page whenever a poll met another instance (CCT_WebSite's
+    report, 2026-12-15; the owner's "a")."""
+    return {'live_reload': not os.environ.get('K_SERVICE')}
+
 # list/hash-lookup/delete/comment/github-close/github-sync — see
 # cct_common/bug_report_admin.py. Parses this repo's own bug_reports.log
 # format (written by the local /api/report-bug route) directly.

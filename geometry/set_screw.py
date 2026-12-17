@@ -29,6 +29,7 @@ hub_screw_dia) — the STEP side waits on the small_step work.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Optional
 
@@ -97,7 +98,10 @@ def parse(args, prefix: str = "") -> Optional[SetScrew]:
     size = (args.get(f"{prefix}hub_screw_size") or "").strip()
     if not size:
         return None
-    if int(_num(args, f"{prefix}hub_screw_count", 0)) <= 0:
+    count = _num(args, f"{prefix}hub_screw_count", 0)
+    # inf, -inf, 1e309 or nan (a link, an add-in, a job's body) is no screws, not an
+    # OverflowError out of int() (Gear's report, 2026-12-16; the owner's "a")
+    if not math.isfinite(count) or int(count) <= 0:
         return None
     hold = args.get(f"{prefix}hub_screw_hold") or (
         "nut" if args.get(f"{prefix}hub_captured_nut") == "1" else "thread")

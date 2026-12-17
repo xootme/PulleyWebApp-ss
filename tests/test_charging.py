@@ -169,9 +169,17 @@ def test_async_step_job_charges_once_it_runs(paid, monkeypatch):
 
 
 def test_async_step_job_failure_is_refunded(paid, monkeypatch):
+    # A job that fails inside (the STEP writer raising) gives the tokens back. A bad family
+    # no longer reaches the job: the settings check refuses it first (the owner's "a",
+    # 2026-12-17; test_screw_count_refused.py), so the writer is made to fail instead.
+    import app as app_module
     monkeypatch.setenv('PULLEY_TESTING', '1')
-    r = paid.client.post('/api/download/step-async', headers=paid.auth,
-                         json={'family': 'BOGUS', 'pitch': '5M', 'teeth': '20', 'bore': '8'})
+    monkeypatch.setattr(app_module, '_run_ss_worker',
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError('writer failed')))
+    body = dict(DESIGN)
+    body.pop('p2_teeth'), body.pop('p2_bore')
+    r = paid.client.post('/api/download/step-async', headers=paid.auth, json=body)
+    assert r.status_code == 200, r.data[:200]
     status = paid.client.get(r.get_json()['status_url']).get_json()
     assert status['status'] == 'failed'
     assert paid.balance() == 20

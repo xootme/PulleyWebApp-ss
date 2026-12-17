@@ -227,6 +227,24 @@ def test_a_field_left_empty_takes_its_default(client, route):
     assert blank.data == default.data
 
 
+def test_a_blank_belt_height_in_an_add_in_design_takes_its_default(client, monkeypatch):
+    """The links and the 3D preview drop a blank number before any route reads it; a design
+    sent as JSON (an add-in's, a STEP job's) is read as it came, so the reader itself takes a
+    blank belt height as 10 mm (2026-10-28; its control lost its catcher when the 3D preview
+    joined the checked routes, 2026-12-17)."""
+    import app as app_module
+    monkeypatch.setattr(app_module, 'register_trial_download', lambda *a: (True, 0, 2))
+    design = {'family': 'HTD', 'pitch': '5M', 'teeth': '20', 'bore': '8'}
+    blank = client.post('/api/download/stl', json={'machine_id': 'm1', 'params': {**design, 'belt_height': ''}})
+    default = client.post('/api/download/stl', json={'machine_id': 'm1', 'params': {**design, 'belt_height': '10'}})
+    assert blank.status_code == 200, blank.get_data(as_text=True)[:300]
+
+    def mesh(stl):      # the binary STL's triangles; the design it carries after them differs
+        n = int.from_bytes(stl[80:84], 'little')
+        return stl[84:84 + 50 * n]
+    assert mesh(blank.data) and mesh(blank.data) == mesh(default.data)
+
+
 @pytest.mark.parametrize('part', ['all', 'pulleys', 'belt'])
 def test_api_preview_stl_dual_parts(client, part):
     r = client.get(
@@ -466,3 +484,15 @@ def test_live_reload_route_wired_to_shared_helper(client):
     r = client.get('/_cct_live_reload.js')
     assert r.status_code == 200
     assert r.mimetype == 'application/javascript'
+
+
+def test_the_page_asks_for_live_reload_on_the_dev_server_only(client, monkeypatch):
+    """On Cloud Run (K_SERVICE) the page has no live-reload tag: under /tools/pulleys/ its root
+    path fetched the website's 404 page on every load, and run there it would reload a visitor's
+    page whenever a poll met another instance (CCT_WebSite's report, 2026-12-15; the owner's "a")."""
+    tag = '<script src="/_cct_live_reload.js"></script>'
+    monkeypatch.delenv('K_SERVICE', raising=False)
+    assert tag in client.get('/').get_data(as_text=True)
+    monkeypatch.setenv('K_SERVICE', 'pulley')
+    page = client.get('/').get_data(as_text=True)
+    assert '</body>' in page and '_cct_live_reload' not in page
