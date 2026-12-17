@@ -1,6 +1,6 @@
 #!/bin/bash
 # Queue system test harness for PulleyWebApp
-# Tests session management, promotion, trial limits, and cleanup
+# Tests session management, promotion and cleanup
 
 set -e
 
@@ -97,35 +97,12 @@ response=$(curl -s "$BASE_URL/api/session/status?session_id=$S3")
 assert_json_field "$response" "is_active" "False" "Session 3 is not active"
 assert_json_field "$response" "position" "1" "Session 3 position is now 1"
 
-# Test 9: Trial download tracking - first download
-echo -e "\n${YELLOW}=== Test 9: Trial download tracking - first download ===${NC}"
-response=$(curl -s -X POST "$BASE_URL/api/trial/register" \
-    -H "Content-Type: application/json" \
-    -d '{"mid":"test-machine-001","fmt":"step"}')
+# Tests 9-12 (the add-ins' weekly trial, /api/trial/*) went with it, 2026-12-17
+echo -e "\n${YELLOW}=== Test 9: the add-ins' trial routes are gone ===${NC}"
 code=$(curl -s -w "%{http_code}" -o /dev/null -X POST "$BASE_URL/api/trial/register" \
     -H "Content-Type: application/json" \
     -d '{"mid":"test-machine-002","fmt":"step"}')
-assert_http_code "200" "$code" "First trial download allowed"
-
-# Test 10: Trial download tracking - second download
-echo -e "\n${YELLOW}=== Test 10: Trial download tracking - second download ===${NC}"
-code=$(curl -s -w "%{http_code}" -o /dev/null -X POST "$BASE_URL/api/trial/register" \
-    -H "Content-Type: application/json" \
-    -d '{"mid":"test-machine-002","fmt":"dxf"}')
-assert_http_code "200" "$code" "Second trial download allowed"
-
-# Test 11: Trial download tracking - exceed limit
-echo -e "\n${YELLOW}=== Test 11: Trial download tracking - exceed limit ===${NC}"
-code=$(curl -s -w "%{http_code}" -o /dev/null -X POST "$BASE_URL/api/trial/register" \
-    -H "Content-Type: application/json" \
-    -d '{"mid":"test-machine-002","fmt":"svg"}')
-assert_http_code "429" "$code" "Third trial download blocked (429)"
-
-# Test 12: Trial status check
-echo -e "\n${YELLOW}=== Test 12: Trial status check ===${NC}"
-response=$(curl -s "$BASE_URL/api/trial/status?mid=test-machine-002")
-assert_json_field "$response" "count" "2" "Trial machine has 2 downloads this week"
-assert_json_field "$response" "limit" "2" "Trial limit is 2 per week"
+assert_http_code "404" "$code" "POST /api/trial/register is not found"
 
 # Test 13: Download blocking without session
 echo -e "\n${YELLOW}=== Test 13: Download blocking without session ===${NC}"

@@ -1,5 +1,11 @@
 # CAD Addin Integration Guide
 
+> **Removed 2026-12-17 (the owner):** the API mode below (POST `/api/download/stl`, `/step`,
+> `/dxf` with a `machine_id`, and the weekly trial: `/api/trial/register`, `/api/trial/status`)
+> no longer exists. The rebuilt add-ins (`CCT_Addins`) use the app's `/api/v1/` API, charged in
+> tokens. The browser mode (downloads mirrored to a connected add-in's watch folder) stays. The
+> rest of this page is history.
+
 This document explains how to integrate PulleyWebApp with CAD addins across multiple platforms (FreeCAD, Fusion 360, SolidWorks, Onshape, etc.).
 
 ## Architecture

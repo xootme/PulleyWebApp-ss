@@ -95,7 +95,7 @@ Every export runs on the server; the add-ins stop launching a local desktop app.
 ### Retire now that tokens are live
 - [ ] Desktop build: `packaging/build_release*.py`, `prepare_release.py`, the PyInstaller specs, launchers, `releases/`, `dist/`
 - [ ] `licence.lic` / PyArmor licence flow, `/api/provision` (untested — drop it rather than test it), `subscribers.json`, the desktop licence-key activation routes
-- [ ] Weekly trial download limit (`register_trial_download`)
+- [x] Weekly trial download limit (`register_trial_download`): removed with the add-ins' download routes, 2026-12-17
 
 ### Hosting: moving to Google Cloud Run (decided 2026-09-25)
 Render can't scale while a disk is attached (only one instance allowed), and every state

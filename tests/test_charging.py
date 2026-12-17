@@ -144,18 +144,7 @@ def test_not_enough_tokens_is_402_and_nothing_is_generated(paid):
     assert paid.balance() == 2
 
 
-# ── add-in API and background jobs ────────────────────────────────────────
-
-def test_addin_api_charges_tokens_instead_of_the_trial_limit(paid, monkeypatch):
-    import app as app_module
-    monkeypatch.setattr(app_module, 'register_trial_download',
-                        lambda *a: pytest.fail('trial limit must not apply with tokens on'))
-    r = paid.client.post('/api/download/stl', headers=paid.auth, json={
-        'machine_id': 'm1',
-        'params': {'family': 'HTD', 'pitch': '5M', 'teeth': '20', 'bore': '8', 'belt_height': '10'}})
-    assert r.status_code == 200, r.data[:200]
-    assert r.headers['X-CCT-Tokens-Charged'] == '3' and paid.balance() == 17
-
+# ── background jobs ───────────────────────────────────────────────────────
 
 def test_async_step_job_charges_once_it_runs(paid, monkeypatch):
     monkeypatch.setenv('PULLEY_TESTING', '1')             # run the job in the request

@@ -67,45 +67,7 @@ sleep 1
 echo -e "${GREEN}✓${NC} Session released"
 ((PASS++))
 
-# Test 4: Trial download tracking
-echo -e "\n${YELLOW}Test 4: Trial Download Tracking${NC}"
-MID="test-$(date +%s)"
-
-# First download
-code=$(curl -s -w "%{http_code}" -o /dev/null -X POST "$BASE_URL/api/trial/register" \
-    -H "Content-Type: application/json" \
-    -d "{\"mid\":\"$MID\",\"fmt\":\"step\"}")
-if [ "$code" = "200" ]; then
-    echo -e "${GREEN}✓${NC} First trial download allowed (HTTP 200)"
-    ((PASS++))
-else
-    echo -e "${RED}✗${NC} First trial download (got HTTP $code)"
-    ((FAIL++))
-fi
-
-# Second download
-code=$(curl -s -w "%{http_code}" -o /dev/null -X POST "$BASE_URL/api/trial/register" \
-    -H "Content-Type: application/json" \
-    -d "{\"mid\":\"$MID\",\"fmt\":\"dxf\"}")
-if [ "$code" = "200" ]; then
-    echo -e "${GREEN}✓${NC} Second trial download allowed (HTTP 200)"
-    ((PASS++))
-else
-    echo -e "${RED}✗${NC} Second trial download (got HTTP $code)"
-    ((FAIL++))
-fi
-
-# Third download (should be blocked)
-code=$(curl -s -w "%{http_code}" -o /dev/null -X POST "$BASE_URL/api/trial/register" \
-    -H "Content-Type: application/json" \
-    -d "{\"mid\":\"$MID\",\"fmt\":\"svg\"}")
-if [ "$code" = "429" ]; then
-    echo -e "${GREEN}✓${NC} Third trial download blocked (HTTP 429)"
-    ((PASS++))
-else
-    echo -e "${RED}✗${NC} Third trial download (expected 429, got $code)"
-    ((FAIL++))
-fi
+# Test 4 (the add-ins' weekly trial, /api/trial/register) went with it, 2026-12-17
 
 # Test 5: Heartbeat
 echo -e "\n${YELLOW}Test 5: Session Heartbeat${NC}"

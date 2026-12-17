@@ -227,22 +227,15 @@ def test_a_field_left_empty_takes_its_default(client, route):
     assert blank.data == default.data
 
 
-def test_a_blank_belt_height_in_an_add_in_design_takes_its_default(client, monkeypatch):
+def test_a_blank_belt_height_in_a_json_design_takes_its_default():
     """The links and the 3D preview drop a blank number before any route reads it; a design
-    sent as JSON (an add-in's, a STEP job's) is read as it came, so the reader itself takes a
-    blank belt height as 10 mm (2026-10-28; its control lost its catcher when the 3D preview
-    joined the checked routes, 2026-12-17)."""
-    import app as app_module
-    monkeypatch.setattr(app_module, 'register_trial_download', lambda *a: (True, 0, 2))
+    sent as JSON (a STEP job's) is read as it came, so the reader itself takes a blank belt
+    height as 10 mm (2026-10-28; its control lost its catcher when the 3D preview joined the
+    checked routes, 2026-12-17)."""
+    from app import _parse_stl_params
     design = {'family': 'HTD', 'pitch': '5M', 'teeth': '20', 'bore': '8'}
-    blank = client.post('/api/download/stl', json={'machine_id': 'm1', 'params': {**design, 'belt_height': ''}})
-    default = client.post('/api/download/stl', json={'machine_id': 'm1', 'params': {**design, 'belt_height': '10'}})
-    assert blank.status_code == 200, blank.get_data(as_text=True)[:300]
-
-    def mesh(stl):      # the binary STL's triangles; the design it carries after them differs
-        n = int.from_bytes(stl[80:84], 'little')
-        return stl[84:84 + 50 * n]
-    assert mesh(blank.data) and mesh(blank.data) == mesh(default.data)
+    assert _parse_stl_params({**design, 'belt_height': ''}) == _parse_stl_params({**design, 'belt_height': '10'})
+    assert _parse_stl_params({**design, 'belt_height': ''})[4] == 10.0
 
 
 @pytest.mark.parametrize('part', ['all', 'pulleys', 'belt'])

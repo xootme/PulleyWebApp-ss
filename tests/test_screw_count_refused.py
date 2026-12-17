@@ -1,15 +1,12 @@
 """A hub screw count of inf, -inf, 1e309 or nan (Gear's report, 2026-12-16; the owner's "a").
 int() of one raised OverflowError (nan: ValueError) in both readers, set_screw.parse and
-app._parse_hub_params. The page's links were refused first, by labels.check; the downloads that
-take the design as JSON (the page's STEP jobs, the add-ins') and the 3D preview were not, so
-they failed a job, answered 500 with a traceback, or gave Python's words. Now:
+app._parse_hub_params. The page's links were refused first, by labels.check; the STEP jobs (the
+design as JSON) and the 3D preview were not, so they failed a job or gave Python's words. Now:
 - both readers take such a count as no screws, and the hub reader never more than 2;
-- those routes run the same check first: a 400 naming the setting, before a job starts or an
-  add-in's weekly trial download is counted;
-- an add-in's 500 carries no traceback (it named the server's files)."""
+- those routes run the same check first: a 400 naming the setting, before a job starts.
+(The add-ins' download routes this also covered were removed, 2026-12-17.)"""
 import pytest
 
-import app as app_module
 from app import _parse_hub_params
 from geometry import set_screw
 
@@ -55,30 +52,3 @@ def test_a_step_job_is_refused_before_it_starts(client, path, count):
     r = client.post(path, json={**DESIGN, 'hub_screw_count': count})
     _refused(r)
     assert 'job_id' not in r.get_json()
-
-
-@pytest.mark.parametrize('path', ['/api/download/stl', '/api/download/step', '/api/download/dxf'])
-@pytest.mark.parametrize('count', BAD)
-def test_an_add_in_download_is_refused_before_its_trial_is_counted(client, monkeypatch, path, count):
-    counted = []
-    monkeypatch.setattr(app_module, 'register_trial_download', lambda *a: counted.append(a) or (True, 0, 2))
-    _refused(client.post(path, json={'machine_id': 'm1', 'params': {**DESIGN, 'hub_screw_count': count}}))
-    assert counted == []
-
-
-def test_an_add_in_download_with_a_good_count_still_goes_through(client, monkeypatch):
-    monkeypatch.setattr(app_module, 'register_trial_download', lambda *a: (True, 0, 2))
-    r = client.post('/api/download/stl', json={'machine_id': 'm1', 'params': DESIGN})
-    assert r.status_code == 200, r.get_data(as_text=True)[:300]
-
-
-@pytest.mark.parametrize('path', ['/api/download/stl', '/api/download/step', '/api/download/dxf'])
-def test_an_add_in_500_names_no_server_file(client, monkeypatch, path):
-    monkeypatch.setattr(app_module, 'register_trial_download', lambda *a: (True, 0, 2))
-
-    def boom(*a, **k):
-        raise RuntimeError('boom')
-    monkeypatch.setattr(app_module, '_parse_stl_params', boom)
-    r = client.post(path, json={'machine_id': 'm1', 'params': DESIGN})
-    assert r.status_code == 500
-    assert r.get_json() == {'error': 'boom'}

@@ -12,7 +12,6 @@ import zipfile
 
 import pytest
 
-import app as app_module
 from app import APP_VERSION, IMPORT_NONE, app
 from cct_common import account_routes
 from cct_common.core import flatten_params, parse_meta
@@ -29,7 +28,7 @@ DUAL = ONE + '&p2_teeth=30&p2_bore=8&center_distance=120&dual=true'
 PRINTED = ONE + '&flange_enabled=1&flange_3dprint=1&flange_rim_radius=2.5&flange_height=1.2&flange_angle=15'
 SPLINED = ('family=HTD&pitch=5M&teeth=40&bore=23.0105&belt_height=12&bore_shape=spline&spline_type=straight'
            '&spline_n=6&spline_minor=23&spline_major=26&spline_width=6&spline_ring_top=1&spline_washer=1')
-# Every route that makes an STL: (its id, path, query); the add-in's POST route on its own below
+# Every route that makes an STL: (its id, path, query)
 STL_ROUTES = [
     ('one pulley', '/download/stl', ONE),
     ('the belt', '/download/belt-stl', DUAL),
@@ -54,15 +53,6 @@ def shop(tmp_path, monkeypatch):
                                  on=lambda k, v=True: settings.set(k, v, by='test'))
 
 
-def _addin_stl(client, monkeypatch):
-    """The add-ins' STL (POST /api/download/stl), its weekly trial let through."""
-    monkeypatch.setattr(app_module, 'register_trial_download', lambda *a: (True, 0, 2))
-    r = client.post('/api/download/stl', json={'machine_id': 'm1', 'params': dict(
-        family='HTD', pitch='5M', teeth='20', bore='8', belt_height='10')})
-    assert r.status_code == 200, r.data[:300]
-    return r.data
-
-
 def _get(client, path, query):
     r = client.get(f'{path}?{query}')
     assert r.status_code == 200, r.get_data(as_text=True)[:300]
@@ -79,22 +69,11 @@ def test_every_stl_route_is_strict_when_pure_stl_is_on(client, shop, label, path
     assert data[:80].startswith(f'CCT {TOOL} {APP_VERSION}'.encode()) and extract_stl(data) is None
 
 
-def test_the_addins_stl_is_strict_when_pure_stl_is_on(client, shop, monkeypatch):
-    shop.on('pure_stl')
-    data = _addin_stl(client, monkeypatch)
-    assert is_strict_stl(data) and extract_stl(data) is None
-
-
 @pytest.mark.parametrize('label, path, query', STL_ROUTES, ids=IDS)
 def test_every_stl_route_keeps_todays_file_while_pure_stl_is_off(client, shop, label, path, query):
     """Off (as today, the setting there but false): the trailer carries the settings."""
     data = _get(client, path, query)
     assert not is_strict_stl(data) and extract_stl(data)['tool'] == TOOL
-
-
-def test_the_addins_stl_keeps_todays_file_while_pure_stl_is_off(client, shop, monkeypatch):
-    data = _addin_stl(client, monkeypatch)
-    assert flatten_params(extract_stl(data))['teeth'] == '20'
 
 
 def test_the_download_windows_zip_puts_the_settings_beside_the_stl(shop):

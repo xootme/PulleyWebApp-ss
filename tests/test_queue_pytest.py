@@ -400,35 +400,5 @@ class TestStress:
         for s in sessions: release(s['session_id'])
 
 
-# ── Trial download tests ──────────────────────────────────────────────────────
-
-class TestTrialDownloads:
-
-    def test_first_download_allowed(self):
-        mid = f'stress-{time.time()}'
-        r = requests.post(f'{_base()}/api/trial/register',
-                          json={'mid': mid, 'fmt': 'step'}, timeout=5)
-        assert r.status_code == 200
-        assert r.json()['allowed'] is True
-
-    def test_limit_enforced(self):
-        mid = f'stress-{time.time()}'
-        for _ in range(2):
-            requests.post(f'{_base()}/api/trial/register',
-                          json={'mid': mid, 'fmt': 'step'}, timeout=5)
-        r = requests.post(f'{_base()}/api/trial/register',
-                          json={'mid': mid, 'fmt': 'step'}, timeout=5)
-        assert r.status_code == 429
-        assert r.json()['allowed'] is False
-
-    def test_different_machines_independent(self):
-        ts = time.time()
-        for i in range(3):
-            mid = f'machine-{ts}-{i}'
-            r = requests.post(f'{_base()}/api/trial/register',
-                              json={'mid': mid, 'fmt': 'step'}, timeout=5)
-            assert r.json()['allowed'] is True, f'Machine {i} blocked unexpectedly'
-
-
 if __name__ == '__main__':
     pytest.main([__file__, '-v', '--tb=short'])

@@ -106,8 +106,8 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "_fetch(...a).finally(() => { pageBusy--; _out.delete(k);", "_fetch(...a).finally(() => { _out.delete(k);"),
     "a blank belt height is its default": (AP, "belt_height   = max(1.0, _safe_float(args.get('belt_height'), 10.0))",
                                            "belt_height   = max(1.0, float(args.get('belt_height', 10.0)))",
-        # the links and the 3D preview drop a blank number first; a JSON design reaches the reader
-        {"catcher": "tests/test_api.py::test_a_blank_belt_height_in_an_add_in_design_takes_its_default"}),
+        # the links and the 3D preview drop a blank number first; a STEP job's JSON reaches the reader
+        {"catcher": "tests/test_api.py::test_a_blank_belt_height_in_a_json_design_takes_its_default"}),
     "a blank number downloads as its default": (AP, "                                           if not _labels.blank_number(k, v)])",
                                                 "                                           ])"),
     "step: a metal flange's groove radius": ("exporters/step_worker_ss.py",
@@ -195,9 +195,6 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "comp: the range reads 1.00 mm": ("geometry/labels.py", 'TWO_PLACES = {"print_extra"}', "TWO_PLACES = set()"),
     "comp: the account's value takes each pulley's cap": ("templates/index.html",
         "cctTokens.clampCompensation(raw, caps[i])", "cctTokens.clampCompensation(raw)"),
-    "trial: the add-in's status counts the week from Monday midnight": (AP,   # cct_common 0.56.8
-        "    week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)",
-        "    week_start = now - timedelta(days=now.weekday())"),
     "screws: a captured nut's screw wider than its key slot warns": (AP,   # the 11-03 live download
         "or screw.hole['diameter'] <= kw_w + 1e-9:\n        return none", "or True:\n        return none"),
     "screws: the key slot's second Auto-fix is offered": (AP,   # the owner, 2026-11-04: (a) or (b)
@@ -337,6 +334,12 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "register_download_signal(app)  # default download_prefix='/download/' already matches\n"
         "from cct_common.licensing import register_licensing_routes as _rl\n"
         "_rl(app, admin_secret='', log_dir=_LOG_DIR, email_sender=_smtp_send)\n"),
+    # the add-ins' download and trial routes stay gone (the owner, 2026-12-17)
+    "add-in: the old download and trial routes are not registered": (AP,
+        "# every request (dxf_exporter was never imported).\n",
+        "# every request (dxf_exporter was never imported).\n"
+        "app.add_url_rule('/api/trial/status', 'api_trial_status', lambda: {'count': 0})\n",
+        {"catcher": "tests/test_addin_routes_retired.py::test_the_old_addin_routes_answer_404"}),
     # a page that never settles says what was out (the owner's "pulley night diag b", 2026-11-30)
     "stall report: a finished request is no longer out": ("tests/browser/lib/stall_report.js",
         "        case 'Network.loadingFinished':\n", ""),
@@ -656,17 +659,9 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "_SETTINGS_CHECKED = ('/api/dimensions',)\n",
         {"catcher": "tests/test_screw_count_refused.py::test_the_3d_preview_names_the_setting"}),
     "settings: a STEP job's design is checked": (AP,
-        "_JSON_SETTINGS_CHECKED = {'/api/download/step-async': None, '/api/download/all-step-async': None,\n",
-        "_JSON_SETTINGS_CHECKED = {'/api/download/all-step-async': None,\n",
+        "_JSON_SETTINGS_CHECKED = ('/api/download/step-async', '/api/download/all-step-async')\n",
+        "_JSON_SETTINGS_CHECKED = ('/api/download/all-step-async',)\n",
         {"catcher": "tests/test_screw_count_refused.py::test_a_step_job_is_refused_before_it_starts"}),
-    "settings: an add-in's design is checked": (AP,
-        "        design = body.get(under) if under and isinstance(body, dict) else body\n",
-        "        design = body\n",
-        {"catcher": "tests/test_screw_count_refused.py::test_an_add_in_download_is_refused_before_its_trial_is_counted"}),
-    "add-in: a 500 carries no traceback": (AP,
-        "        app.logger.exception('add-in STL download failed')\n        return jsonify({'error': str(e)}), 500\n",
-        "        import traceback; return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500\n",
-        {"catcher": "tests/test_screw_count_refused.py::test_an_add_in_500_names_no_server_file"}),
     # the live-reload tag off Cloud Run only (CCT_WebSite's report, 2026-12-15; the owner's "a")
     "live reload: no script tag on Cloud Run": (AP,
         "    return {'live_reload': not os.environ.get('K_SERVICE')}\n",

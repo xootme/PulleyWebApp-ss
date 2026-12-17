@@ -43,15 +43,12 @@ from werkzeug.datastructures import CombinedMultiDict, ImmutableMultiDict
 from cct_common.job_queue import (
     create_job, get_job, start_job, update_progress, finish_job, get_queue_status,
     create_session, get_session_status, heartbeat, release_session, get_queue_info,
-    register_trial_download, clear_all_state, clear_stale_on_startup,
+    clear_all_state, clear_stale_on_startup,
     check_web_download, record_web_download,
-    trial_downloads_per_week as _trial_downloads_per_week,
     register_machine_id as _cc_register_machine_id,
     configure as _cc_job_queue_configure,
     start_background_threads as _cc_job_queue_start_threads,
 )
-# Reused for /api/trial/status (admin diagnostic); not part of the public API.
-from cct_common.job_queue import _load_trial_downloads as _cc_load_trial_downloads
 from functools import wraps
 from charging import charges  # token charging per export (ADR-008); off unless TOKENS_ENABLED=1
 import threading as _threading
@@ -665,22 +662,17 @@ def _count_request():
 # The 2D previews answer an <img>: always a picture. The 3D preview is fetched, and a 400 there
 # leaves the view empty while /api/dimensions names the setting.
 _SETTINGS_CHECKED = ('/api/dimensions', '/api/preview-stl')
-# The downloads that take the design as JSON: the page's STEP jobs (the design is the body) and
-# the add-ins' (under "params"). Checked as the links are, before a job starts or a trial
-# download is counted: inf or nan once failed a job, or answered 500, with Python's words
-# (Gear's report, 2026-12-16; the owner's "a").
-_JSON_SETTINGS_CHECKED = {'/api/download/step-async': None, '/api/download/all-step-async': None,
-                          '/api/download/stl': 'params', '/api/download/step': 'params',
-                          '/api/download/dxf': 'params'}
+# The downloads that take the design as JSON (the body): the page's STEP jobs. Checked as the
+# links are, before a job starts: inf or nan once failed a job with Python's words (Gear's
+# report, 2026-12-16; the owner's "a").
+_JSON_SETTINGS_CHECKED = ('/api/download/step-async', '/api/download/all-step-async')
 
 
 @app.before_request
 def _refuse_bad_settings():
     path = request.path
     if path in _JSON_SETTINGS_CHECKED and request.method == 'POST':
-        body = request.get_json(silent=True)
-        under = _JSON_SETTINGS_CHECKED[path]
-        design = body.get(under) if under and isinstance(body, dict) else body
+        design = request.get_json(silent=True)
         if isinstance(design, dict):
             try:
                 _labels.check(design)
@@ -4727,6 +4719,10 @@ def api_bug_report_file(filename):
 # /api/autodesk-ipn took unauthenticated posts and mailed a "subscription is active" welcome
 # to any address. The Fusion and FreeCAD add-ins are being rebuilt from scratch with their own
 # endpoints (CCT_Addins).
+# Their download routes (POST /api/download/stl, /step and /dxf, the design under "params") and
+# their weekly trial (POST /api/trial/register, GET /api/trial/status) went too: the owner,
+# 2026-12-17. Nothing called them (the new add-ins use /api/v1/), and the DXF one had failed
+# every request (dxf_exporter was never imported).
 
 
 # ── Admin dashboard ──────────────────────────────────────────────────────────
@@ -5085,68 +5081,6 @@ def api_test_reset():
     return jsonify({'success': True})
 
 
-@app.route('/api/trial/register', methods=['POST'])
-def api_trial_register():
-    """Register a download from a trial user (FreeCAD addin).
-
-    Request: POST /api/trial/register
-    Body: { "mid": "machine_id", "fmt": "step|dxf|svg" }
-
-    Response: { "allowed": true/false, "count": N, "limit": 2 }
-    """
-    data = request.json if request.is_json else {}
-    machine_id = data.get('mid', '').strip()
-    fmt = data.get('fmt', 'step').strip()[:10]
-
-    if not machine_id:
-        return jsonify({'error': 'mid (machine_id) required'}), 400
-
-    allowed, count, limit = register_trial_download(machine_id, fmt)
-
-    return jsonify({
-        'allowed': allowed,
-        'count': count,
-        'limit': limit,
-        'message': 'Download registered' if allowed else f'Trial limit reached ({count}/{limit} this week)'
-    }), 200 if allowed else 429
-
-
-@app.route('/api/trial/status', methods=['GET'])
-def api_trial_status():
-    """Check trial download status for a machine.
-
-    Request: GET /api/trial/status?mid=machine_id
-
-    Response: { "count": N, "limit": 2, "week_start": "YYYY-MM-DD" }
-    """
-    machine_id = request.args.get('mid', '').strip()
-
-    if not machine_id:
-        return jsonify({'error': 'mid (machine_id) required'}), 400
-
-    from datetime import datetime, timedelta
-
-    data = _cc_load_trial_downloads()
-    now = datetime.now()
-    # Monday at midnight, as the limit itself counts it (cct_common 0.56.8's
-    # register_trial_download); it was Monday at this time of day.
-    week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-
-    if machine_id not in data:
-        count = 0
-    else:
-        count = len([
-            d for d in data[machine_id]
-            if datetime.fromisoformat(d['timestamp']) >= week_start
-        ])
-
-    return jsonify({
-        'count': count,
-        'limit': _trial_downloads_per_week(),
-        'week_start': week_start.strftime('%Y-%m-%d'),
-    })
-
-
 @_queue_route('/api/session/register-machine', methods=['POST'])
 def api_session_register_machine():
     """Register machine_id with session for addin/CLI access.
@@ -5171,195 +5105,6 @@ def api_session_register_machine():
         'session_id': session_id,
         'machine_id': machine_id
     }), 200
-
-
-def _addin_design_params(body: dict) -> dict:
-    """The design parameters of an add-in API request (they sit under
-    "params", next to machine_id) — what the token charge prices."""
-    params = body.get('params')
-    return params if isinstance(params, dict) else {}
-
-
-@app.route('/api/download/step', methods=['POST'])
-@charges.charged('step', params_from=_addin_design_params)
-def api_download_step():
-    """API endpoint for addins to download STEP files.
-
-    Request JSON: {machine_id, params_dict}
-    Returns: STEP file or error
-    """
-    data = request.json if request.is_json else {}
-    machine_id = data.get('machine_id')
-    params_dict = data.get('params', {})
-
-    if not machine_id:
-        return jsonify({'error': 'Missing machine_id'}), 400
-
-    # Weekly trial limit — replaced by per-export tokens when they're on.
-    if not charges.enabled:
-        allowed, count, limit = register_trial_download(machine_id, 'step')
-        if not allowed:
-            return jsonify({
-                'error': f'Download limit reached: {count}/{limit} per week',
-                'code': 'DOWNLOAD_LIMIT_EXCEEDED'
-            }), 429
-
-    try:
-        pulley = params_dict.get('pulley', '1')
-        family, pitch, num_teeth, bore_mm, belt_height, cl_mm, bl_mm, pr_ex = \
-            _parse_stl_params(params_dict, pulley)
-        pfx = 'p2_' if pulley == '2' else ''
-        hub_od, hub_h, sd, sc, cn, fd, kw_w, kw_h = _parse_hub_params(params_dict, pfx)
-        sp_en, sp_hub, sp_rim, sp_w, sp_ft, sp_fb, sp_c, sp_h, sp_split = _parse_spoke_params(params_dict, pfx)
-
-        eff_hub_od = sp_hub if (sp_en and sp_hub > bore_mm and hub_od <= bore_mm) else hub_od
-
-        _fl_enabled = params_dict.get(f'{pfx}flange_enabled') == '1'
-        fp = _parse_flange_params(params_dict, pfx) if _fl_enabled else {}
-
-        kw = dict(
-            family=family, pitch=pitch, num_teeth=num_teeth,
-            bore_mm=bore_mm, belt_height_mm=belt_height,
-            clearance_mm=cl_mm, backlash_mm=bl_mm, print_extra_mm=pr_ex,
-            hub_od_mm=eff_hub_od, hub_height_mm=hub_h,
-            screw_dia_mm=sd, screw_count=sc,
-            **_step_screw_kw(params_dict, pfx),
-            captured_nut=cn, flat_depth_mm=fd,
-            keyway_w_mm=kw_w, keyway_h_mm=kw_h,
-            spline=_spline_of(params_dict, pfx),
-            spoke_count=sp_c if sp_en else 0,
-            spoke_width_mm=sp_w, spoke_hub_od_mm=sp_hub,
-            rim_depth_mm=sp_rim, fillet_tip_mm=sp_ft, fillet_base_mm=sp_fb,
-            spoke_height_mm=sp_h,
-            flange_enabled=_fl_enabled,
-            flange_3dprint=fp.get('flange_3dprint', True),
-            flange_angle_deg=fp.get('flange_angle_deg', 15.0),
-            flange_rim_radius_mm=fp.get('rim_radius_mm', 3.0),
-            flange_height_mm=fp.get('flange_height_mm', 1.5),
-            flange_top_separate=fp.get('top_separate', True),
-            nubs_enabled=fp.get('nubs_enabled', False),
-            nub_count=fp.get('nub_count', 4),
-            nub_dia_mm=fp.get('nub_dia_mm', 3.0),
-            nub_height_mm=fp.get('nub_height_mm', 2.0),
-            nub_allowance_mm=fp.get('nub_allowance_mm', 0.2),
-            plate_height_mm=fp.get('plate_height_mm', 1.0),
-            bend_radius_mm=fp.get('bend_radius_mm', 0.0),
-        )
-
-        step_data = _run_ss_worker(dict(kw, export_type='pulley',
-                                        color=_step_color('p2_' if pulley == '2' else '')))
-        step_data = _embed_step(step_data, params_dict)
-
-        fname = f'{family}-{pitch}-{num_teeth}T.step'
-        return Response(step_data, mimetype='application/octet-stream',
-                       headers={'Content-Disposition': f'attachment; filename="{fname}"'})
-
-    except Exception as e:
-        # the traceback goes to the log, not to the caller: it named the server's files
-        app.logger.exception('add-in STEP download failed')
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/api/download/dxf', methods=['POST'])
-@charges.charged('dxf', params_from=_addin_design_params)
-def api_download_dxf():
-    """API endpoint for addins to download DXF files."""
-    data = request.json if request.is_json else {}
-    machine_id = data.get('machine_id')
-    params_dict = data.get('params', {})
-
-    if not machine_id:
-        return jsonify({'error': 'Missing machine_id'}), 400
-
-    # Weekly trial limit — replaced by per-export tokens when they're on.
-    if not charges.enabled:
-        allowed, count, limit = register_trial_download(machine_id, 'dxf')
-        if not allowed:
-            return jsonify({
-                'error': f'Download limit reached: {count}/{limit} per week',
-                'code': 'DOWNLOAD_LIMIT_EXCEEDED'
-            }), 429
-
-    try:
-        pulley = params_dict.get('pulley', '1')
-        family, pitch, num_teeth, bore_mm, belt_height, cl_mm, bl_mm, pr_ex = \
-            _parse_stl_params(params_dict, pulley)
-        pfx = 'p2_' if pulley == '2' else ''
-        hub_od, hub_h, sd, sc, cn, fd, kw_w, kw_h = _parse_hub_params(params_dict, pfx)
-
-        dxf_data = dxf_exporter.export_dxf(
-            family=family, pitch=pitch, num_teeth=num_teeth,
-            bore_mm=bore_mm, hub_od_mm=hub_od, hub_height_mm=hub_h,
-            screw_dia_mm=sd, screw_count=sc, captured_nut=cn,
-            flat_depth_mm=fd, keyway_width_mm=kw_w, keyway_height_mm=kw_h,
-            clearance_mm=cl_mm, backlash_mm=bl_mm, print_extra_mm=pr_ex
-        )
-        dxf_data = _embed_dxf(dxf_data, params_dict)
-
-        fname = f'{family}-{pitch}-{num_teeth}T.dxf'
-        return Response(dxf_data, mimetype='application/octet-stream',
-                       headers={'Content-Disposition': f'attachment; filename="{fname}"'})
-
-    except Exception as e:
-        # the traceback goes to the log, not to the caller: it named the server's files
-        app.logger.exception('add-in DXF download failed')
-        return jsonify({'error': str(e)}), 500
-
-
-@app.route('/api/download/stl', methods=['POST'])
-@charges.charged('stl', params_from=_addin_design_params)
-def api_download_stl():
-    """API endpoint for addins to download STL files."""
-    data = request.json if request.is_json else {}
-    machine_id = data.get('machine_id')
-    params_dict = data.get('params', {})
-
-    if not machine_id:
-        return jsonify({'error': 'Missing machine_id'}), 400
-
-    # Weekly trial limit — replaced by per-export tokens when they're on.
-    if not charges.enabled:
-        allowed, count, limit = register_trial_download(machine_id, 'stl')
-        if not allowed:
-            return jsonify({
-                'error': f'Download limit reached: {count}/{limit} per week',
-                'code': 'DOWNLOAD_LIMIT_EXCEEDED'
-            }), 429
-
-    try:
-        pulley = params_dict.get('pulley', '1')
-        family, pitch, num_teeth, bore_mm, belt_height, cl_mm, bl_mm, pr_ex = \
-            _parse_stl_params(params_dict, pulley)
-        pfx = 'p2_' if pulley == '2' else ''
-        hub_od, hub_h, sd, sc, cn, fd, kw_w, kw_h = _parse_hub_params(params_dict, pfx)
-        sp_en, sp_hub, sp_rim, sp_w, sp_ft, sp_fb, sp_c, sp_h, sp_split = _parse_spoke_params(params_dict, pfx)
-
-        eff_hub_od = sp_hub if (sp_en and sp_hub > bore_mm and hub_od <= bore_mm) else hub_od
-
-        stl_data = generate_pulley_stl(
-            family=family, pitch=pitch, num_teeth=num_teeth,
-            bore_mm=bore_mm, belt_height_mm=belt_height,
-            clearance_mm=cl_mm, backlash_mm=bl_mm, print_extra_mm=pr_ex,
-            hub_od_mm=eff_hub_od, hub_height_mm=hub_h,
-            screw_dia_mm=sd, screw_count=sc, captured_nut=cn, flat_depth_mm=fd,
-            keyway_w_mm=kw_w, keyway_h_mm=kw_h,
-            spline=_spline_of(params_dict, pfx),
-            spoke_count=sp_c if sp_en else 0, spoke_hub_od_mm=sp_hub,
-            rim_depth_mm=sp_rim, spoke_width_mm=sp_w,
-            fillet_tip_mm=sp_ft, fillet_base_mm=sp_fb,
-            spoke_height_mm=sp_h,
-            set_screw=_set_screw(params_dict, pfx),
-        )
-        stl_data = _embed_stl(stl_data, params_dict)
-
-        fname = f'{family}-{pitch}-{num_teeth}T.stl'
-        return Response(stl_data, mimetype='model/stl',
-                       headers={'Content-Disposition': f'attachment; filename="{fname}"'})
-
-    except Exception as e:
-        # the traceback goes to the log, not to the caller: it named the server's files
-        app.logger.exception('add-in STL download failed')
-        return jsonify({'error': str(e)}), 500
 
 
 @_queue_route('/queue')
