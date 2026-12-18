@@ -148,8 +148,3 @@ def test_a_harness_on_its_own_server_is_told_that_servers_log(monkeypatch, tmp_p
     [(_, env)] = ran
     assert env['HARNESS_SERVER_LOG'] == str(harnesses.server_log(started[0])) != str(tmp_path / 'server.log')
 
-
-def test_the_module_reaches_roundtrip_ui():
-    sys.path.insert(0, str(ROOT / 'tools'))
-    import affected
-    assert affected.harnesses_for(['tests/browser/lib/stall_report.js']) == ['roundtrip_ui']

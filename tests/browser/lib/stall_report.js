@@ -86,6 +86,18 @@ function stallMessage({ what, ms, waits, pending, log, at = new Date() }) {
   return lines.join('\n');
 }
 
+// A promise that fails after `ms` if it has not settled, with why() as its message (a function, so
+// the message says what was true when time ran out). The msi night of 2026-12-17: parity_ui sat 30
+// minutes on a Chrome call or page promise that never answered and left no output at all; a call
+// with no answer now fails in a minute and says what it waited on.
+function within(promise, ms, why) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(typeof why === 'function' ? why() : why)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 // Waits until the page is idle; after `ms`, throws the report.
 async function settle({ js, sleep, what, ms = 60000, tracker = null, logFile = process.env.HARNESS_SERVER_LOG,
                         now = Date.now }) {
@@ -99,4 +111,4 @@ async function settle({ js, sleep, what, ms = 60000, tracker = null, logFile = p
                                  log: logTail(logFile) }));
 }
 
-module.exports = { requestTracker, logTail, stallMessage, settle, IDLE, WAITS };
+module.exports = { requestTracker, logTail, stallMessage, settle, within, IDLE, WAITS };

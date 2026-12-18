@@ -195,11 +195,20 @@ def run(label, cmd, env, results):
     env, reports = report_env(env, label)
     proc = subprocess.Popen(cmd, cwd=ROOT, env=env, text=True, encoding='utf-8', errors='replace',
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    timer = threading.Timer(TIMEOUT_S, stop, [proc])
+    # The timer says so itself: stop() waits for the tree after its kill, so the harness can be gone
+    # while the timer still runs, and "the timer has ended" logged a 30-minute stop as "exit 1"
+    # (parity_ui, the msi night of 2026-12-17).
+    time_up = threading.Event()
+
+    def out_of_time():
+        time_up.set()
+        stop(proc)
+
+    timer = threading.Timer(TIMEOUT_S, out_of_time)
     timer.start()
     out = proc.communicate()[0]
-    timed_out = not timer.is_alive()
     timer.cancel()
+    timed_out = time_up.is_set()
     lines = out.splitlines()
     bad = [ln for ln in lines if ln.startswith('FAIL')]
     tail = next((ln.strip() for ln in reversed(lines) if ln.strip()), f'(no output, exit {proc.returncode})')

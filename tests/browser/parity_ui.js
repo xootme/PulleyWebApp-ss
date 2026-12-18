@@ -19,6 +19,13 @@ const fs = require('fs');
 const [BASE] = process.argv.slice(2);
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const { CHROME_FLAGS } = require('./lib/chrome_flags');
+const { logTail, within } = require('./lib/stall_report');
+// The msi night of 2026-12-17: this harness sat 30 minutes with no output until tools/harnesses.py
+// stopped it (its usual time is under 70 s), so nothing said where it was. Now a Chrome call or page
+// promise with no answer in CALL_MS fails, and the whole run stops at RUN_MS; either way it says the
+// last check it reached and quotes the dev server's log (HARNESS_SERVER_LOG).
+const CALL_MS = 60000;
+const RUN_MS = 10 * 60000;
 // WebGL in software (SwiftShader), not the GPU: msi's GPU, run over ssh at night, lost contexts
 // until Chrome blocked WebGL for the page, failing whichever harness needed the 3D view next
 // (undo_ui 10-28, bore_ui 10-29); the same runs here passed.
@@ -30,6 +37,15 @@ const chrome = spawn(CHROME, [...CHROME_FLAGS, ...SOFTWARE_GL,
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); };
+const lastStep = () => (results.length ? `after "${results[results.length - 1].name}"` : 'before the first check');
+const serverLog = () => {
+  const log = logTail(process.env.HARNESS_SERVER_LOG, 15);
+  return log.lines ? [`the dev server's log, last ${log.lines.length} lines (${log.file}):`, ...log.lines.map(l => '  ' + l)].join('\n')
+                   : `the dev server's log: ${log.why}`;
+};
+// A harness that stops early fails as a check of its own, so the run's last line counts it.
+const stopped = why => { console.error(why); check('the harness ran to its end', false, why.split('\n')[0]); finish([]); chrome.kill(); process.exit(1); };
+const runLimit = setTimeout(() => stopped(`parity_ui stopped after ${RUN_MS / 60000} min, ${lastStep()}\n${serverLog()}`), RUN_MS);
 
 async function main() {
   // Chrome picks a free port and writes it to DevToolsActivePort.
@@ -56,7 +72,13 @@ async function main() {
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error')
       errors.push(m.params.args.map(a => a.value ?? a.description).join(' '));
   });
-  const send = (method, params = {}) => new Promise(r => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const send = (method, params = {}) => {
+    const i = ++id;
+    return within(new Promise(r => { pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); }), CALL_MS, () => {
+      pending.delete(i);
+      return `Chrome gave no answer in ${CALL_MS / 1000} s to ${method} ${JSON.stringify(params).slice(0, 160)}, ${lastStep()}\n${serverLog()}`;
+    });
+  };
   const js = async expr => {
     const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
     if (r.result.exceptionDetails) throw new Error(expr.slice(0, 80) + ' -> ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text));
@@ -290,10 +312,11 @@ async function main() {
 }
 
 function finish(errors) {
+  clearTimeout(runLimit);
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.ok ? '' : '  -> ' + String(JSON.stringify(r.detail)).slice(0, 400)}`);
   console.log(`page errors: ${errors.length ? JSON.stringify(errors.slice(0, 5)) : 'none'}`);
   const failed = results.filter(r => !r.ok).length;
   console.log(`${results.length - failed}/${results.length} passed`);
   process.exitCode = failed ? 1 : 0;
 }
-main().catch(e => { console.error(e); finish([]); chrome.kill(); process.exit(1); });
+main().catch(e => stopped(String(e && e.stack || e)));
