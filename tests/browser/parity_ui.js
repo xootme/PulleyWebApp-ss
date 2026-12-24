@@ -20,6 +20,7 @@ const [BASE] = process.argv.slice(2);
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const { CHROME_FLAGS } = require('./lib/chrome_flags');
 const { logTail, within } = require('./lib/stall_report');
+const { pictureState, pictureFailure, pictureTracker, pictureReport } = require('./lib/stall_report');
 // The msi night of 2026-12-17: this harness sat 30 minutes with no output until tools/harnesses.py
 // stopped it (its usual time is under 70 s), so nothing said where it was. Now a Chrome call or page
 // promise with no answer in CALL_MS fails, and the whole run stops at RUN_MS; either way it says the
@@ -38,10 +39,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); };
 const lastStep = () => (results.length ? `after "${results[results.length - 1].name}"` : 'before the first check');
+const pictures = pictureTracker();
 const serverLog = () => {
   const log = logTail(process.env.HARNESS_SERVER_LOG, 15);
-  return log.lines ? [`the dev server's log, last ${log.lines.length} lines (${log.file}):`, ...log.lines.map(l => '  ' + l)].join('\n')
-                   : `the dev server's log: ${log.why}`;
+  return (log.lines ? [`the dev server's log, last ${log.lines.length} lines (${log.file}):`, ...log.lines.map(l => '  ' + l)].join('\n')
+                   : `the dev server's log: ${log.why}`) + `\n${pictureReport(pictures)}`;
 };
 // A harness that stops early fails as a check of its own, so the run's last line counts it.
 const stopped = why => { console.error(why); check('the harness ran to its end', false, why.split('\n')[0]); finish([]); chrome.kill(); process.exit(1); };
@@ -67,6 +69,7 @@ async function main() {
   let id = 0; const pending = new Map(); const errors = [];
   ws.addEventListener('message', ev => {
     const m = JSON.parse(ev.data);
+    pictures.event(m);
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error')
@@ -103,7 +106,7 @@ async function main() {
   };
   const text = elId => js(`document.getElementById('${elId}').textContent.trim()`);
   const val = elId => js(`document.getElementById('${elId}').value`);
-  await send('Runtime.enable'); await send('Page.enable');
+  await send('Runtime.enable'); await send('Page.enable'); await send('Network.enable');
   await send('Page.navigate', { url: BASE + '/' });
   await settled(BASE + '/');
 
@@ -291,17 +294,30 @@ async function main() {
   check('…and off again, back to the pulleys', await js(`previewTab === 'pulley'`));
   check('row 26: no OD readout', !(await js(`!!document.getElementById('od-label')`)));
   // Row 27: the drive preview (a PNG): pulley 1 light blue, pulley 2 light red.
-  const tints = await js(`new Promise(res => { const im = document.getElementById('preview-img');
-    const go = () => { const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const drawn = await js(pictureState('preview-img'));
+  if (!drawn.ok) console.error(`${pictureFailure(drawn.src)}\n${pictureReport(pictures)}`);
+  const tints = drawn.ok && await js(`(() => { const im = document.getElementById('preview-img');
+      const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
       const g = c.getContext('2d'); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data;
       let blue = 0, red = 0;
       for (let i = 0; i < d.length; i += 16) {
         if (Math.abs(d[i] - 214) < 4 && Math.abs(d[i + 1] - 232) < 4 && Math.abs(d[i + 2] - 245) < 4) blue++;
         if (Math.abs(d[i] - 243) < 4 && Math.abs(d[i + 1] - 211) < 4 && Math.abs(d[i + 2] - 207) < 4) red++;
       }
-      res({ blue, red }); };
-    if (im.complete && im.naturalWidth) go(); else im.onload = go; })`);
-  check('row 27: pulley 1 light blue, pulley 2 light red', tints.blue > 100 && tints.red > 100, tints);
+      return { blue, red }; })()`);
+  check('row 27: pulley 1 light blue, pulley 2 light red', drawn.ok && tints.blue > 100 && tints.red > 100,
+        drawn.ok ? tints : pictureFailure(drawn.src));
+  // A picture whose connection is cut is told at once, by its address, with the browser's error; then a good one is in again.
+  await send('Network.setBlockedURLs', { urls: ['*/api/preview?*'] });
+  await js('updatePreview()');
+  const cut = await js(pictureState('preview-img'));
+  await settled('the cut picture');
+  const told = pictureReport(pictures);
+  await send('Network.setBlockedURLs', { urls: [] });
+  check('a picture that fails is told at once', !cut.ok && /\/api\/preview\?/.test(cut.src) && /FAILED .*\(inspector\)/.test(told), { cut, told });
+  await js('updatePreview()');
+  await settled('the picture drawn again');
+  check('…and the next one is drawn', (await js(pictureState('preview-img'))).ok);
   const dims = await js(`(() => { const s = document.querySelector('#dims-details > summary'); const cs = getComputedStyle(s);
     return { upper: cs.textTransform, colour: cs.color }; })()`);
   check('row 30: Dimensions heading as the cards\'', dims.upper === 'uppercase' && dims.colour === 'rgb(0, 120, 212)', dims);

@@ -54,11 +54,11 @@ function requestTracker(now = Date.now) {
 }
 
 // The last lines of the server's log, or why there are none.
-function logTail(file, n = LOG_LINES) {
+function logTail(file, n = LOG_LINES, short = l => l) {
   if (!file) return { file: null, lines: null, why: 'not given (HARNESS_SERVER_LOG is not set)' };
   try {
     const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(l => l.trim());
-    return { file, lines: lines.slice(-n).map(l => l.length > LINE_MAX ? l.slice(0, LINE_MAX) + '…' : l), why: null };
+    return { file, lines: lines.slice(-n).map(short).map(l => l.length > LINE_MAX ? l.slice(0, LINE_MAX) + '…' : l), why: null };
   } catch (e) {
     return { file, lines: null, why: `unreadable (${e.code || e.message})` };
   }
@@ -111,4 +111,57 @@ async function settle({ js, sleep, what, ms = 60000, tracker = null, logFile = p
                                  log: logTail(logFile) }));
 }
 
-module.exports = { requestTracker, logTail, stallMessage, settle, within, IDLE, WAITS };
+// A picture in the page, in or failed. The msi gate of 2026-12-24: parity_ui waited 60 s on an
+// <img>'s load event that never came. A picture that has already failed is "complete" with no width
+// and sends no more events, so it is told at once. Listeners, not onload: the page's own redraw
+// sets onload again, and would take the wait's handler away.
+const pictureState = id => `new Promise(res => { const im = document.getElementById(${JSON.stringify(id)});
+    const out = ok => res({ ok, src: im.currentSrc || im.src });
+    if (im.complete) return out(im.naturalWidth > 0);
+    im.addEventListener('load', () => out(true), { once: true });
+    im.addEventListener('error', () => out(false), { once: true }); })`;
+const pictureFailure = src => `the picture did not load: ${src}`;
+
+// What the browser and the server each say of the page's pictures (the 2D previews), with times:
+// the runner deletes the server's log when it ends, and its last 15 lines began after the picture
+// had been asked for. The settings in an address are left out, so the answer stays on the line.
+const PICTURE_PATH = /\/api\/(?:belt-)?preview(?=[?\s]|$)/;
+const PICTURES_KEPT = 12;
+const bare = s => s.replace(/\?\S*/, '?…');
+const clock = ms => new Date(ms).toTimeString().slice(0, 8);
+
+function pictureTracker(now = Date.now) {
+  const seen = new Map();
+  return {
+    event(m) {
+      const p = m.params || {};
+      if (m.method === 'Network.requestWillBeSent') {
+        if (PICTURE_PATH.test(p.request.url)) seen.set(p.requestId, { url: p.request.url, sent: now(), end: null, how: 'no answer yet' });
+        return;
+      }
+      const r = seen.get(p.requestId);
+      if (!r) return;
+      if (m.method === 'Network.responseReceived') r.how = `answer ${p.response && p.response.status} begun`;
+      if (m.method === 'Network.loadingFinished') { r.end = now(); r.how += ', finished'; }
+      if (m.method === 'Network.loadingFailed') {
+        r.end = now();
+        r.how = `FAILED ${p.errorText}${p.canceled ? ' (cancelled)' : ''}${p.blockedReason ? ` (${p.blockedReason})` : ''}`;
+      }
+    },
+    lines() {
+      return [...seen.values()].slice(-PICTURES_KEPT).map(r =>
+        `${clock(r.sent)} ${bare(r.url)}: ${r.how}${r.end === null ? '' : ` at ${clock(r.end)}`}`);
+    },
+  };
+}
+
+function pictureReport(tracker, logFile = process.env.HARNESS_SERVER_LOG) {
+  const log = logTail(logFile, Infinity, bare);
+  const served = log.lines && log.lines.filter(l => PICTURE_PATH.test(l)).slice(-PICTURES_KEPT);
+  const asked = tracker.lines();
+  return [`the browser's last ${asked.length} pictures (this machine's clock):`, ...asked.map(l => '  ' + l),
+          ...(served ? [`the dev server's last ${served.length} lines about pictures:`, ...served.map(l => '  ' + l)]
+                     : [`the dev server's log: ${log.why}`])].join('\n');
+}
+
+module.exports = { pictureState, pictureFailure, pictureTracker, pictureReport, requestTracker, logTail, stallMessage, settle, within, IDLE, WAITS };
