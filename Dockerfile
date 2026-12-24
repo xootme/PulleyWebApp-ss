@@ -26,6 +26,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 RUN chmod +x bin/small_step_linux && bin/small_step_linux --version
 
+# Python's compiled files, made once here (2026-12-23): .dockerignore leaves ours out and the app's
+# user can't write them, so every server start compiled the whole app again. The image never
+# changes, so they need no check against their sources. A package may ship a file that isn't
+# meant to compile; one of ours that doesn't stops the build.
+RUN python -m compileall -q --invalidation-mode unchecked-hash /usr/local/lib/python3.14 || true
+RUN python -m compileall -q --invalidation-mode unchecked-hash /app
+
 # QUEUE_DISABLED: Cloud Run scales by adding servers (one request each), so
 # no session queue — and exports run inside their request, because CPU is
 # throttled once a response has been sent (a background thread would crawl).

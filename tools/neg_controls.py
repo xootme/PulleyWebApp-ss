@@ -403,6 +403,8 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "agent: a fix's set is in the API's names": ('agent.py',
         '        option["set"] = dict(option["params"])\n', '',
         {"catcher": 'tests/test_drive_centre.py::test_a_fixs_set_is_accepted_by_the_api'}),
+    "image: the app's Python is compiled": ('Dockerfile', 'unchecked-hash /app\n', 'unchecked-hash /tmp\n',
+        {"catcher": 'tests/test_deploy_files.py::test_the_image_has_its_python_compiled'}),
     # the msi night of 2026-12-17: parity_ui sat 30 min with no output, logged as "exit 1"
     "harnesses: a harness stopped for time is reported as stopped": ("tools/harnesses.py",
         "    timed_out = time_up.is_set()", "    timed_out = not timer.is_alive()",

@@ -30,3 +30,11 @@ def test_every_top_level_module_app_imports_is_shipped():
     imported.discard('app')
     shipped = {n.removesuffix('.py') for n in _allowed('.dockerignore')}
     assert imported <= shipped, f'not shipped: {sorted(imported - shipped)}'
+
+
+def test_the_image_has_its_python_compiled():
+    """After the code is copied and before the app's user, who can't write it (2026-12-23)."""
+    from pathlib import Path
+    text = (Path(__file__).resolve().parent.parent / 'Dockerfile').read_text(encoding='utf-8')
+    ours = 'RUN python -m compileall -q --invalidation-mode unchecked-hash /app\n'
+    assert text.index('COPY . .') < text.index(ours) < text.index('USER app')
