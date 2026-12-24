@@ -1,6 +1,8 @@
 """The gate and comparison scripts (tools/gate.py, compare_stl.py, compare_step.py, linux_check.py) say no
 when they should: a script that passes on nothing, or on a fault, is worse than none (2026-12-24)."""
 import io
+import os
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -16,10 +18,31 @@ import linux_check  # noqa: E402
 
 
 # -- gate.py -------------------------------------------------------------------
+# A control's own break takes its text out, so in a control's run this check would catch every control
+# (Dowel Frame's find, 2026-12-24). cct_common's runner leaves such tests out only when their file
+# imports neg_controls; this one reads the file through gate.
+@pytest.mark.skipif(bool(os.environ.get('CCT_NEG_CONTROL')), reason="a control's own break takes its text out")
 def test_every_controls_text_is_in_its_file_once():
     controls = gate.breaks((ROOT / gate.BREAKS_FILE).read_text(encoding='utf-8'))
     assert len(controls) > 250
     assert gate.loose_anchors(controls) == []
+
+
+def test_in_a_controls_run_that_check_stands_aside():
+    r = subprocess.run([sys.executable, '-m', 'pytest', '-v', '-p', 'no:cacheprovider', '-W', 'ignore',
+                        'tests/test_gate_scripts.py::test_every_controls_text_is_in_its_file_once'],
+                       cwd=ROOT, env={**os.environ, 'CCT_NEG_CONTROL': 'any'}, capture_output=True,
+                       text=True, encoding='utf-8', errors='replace', timeout=120)
+    assert '1 skipped' in r.stdout and 'failed' not in r.stdout, r.stdout[-2000:]
+
+
+def test_outside_one_a_missing_text_fails_it(monkeypatch):
+    controls = {f'c{i}': ('tools/gate.py', 'BREAKS_FILE = ', '') for i in range(300)}
+    monkeypatch.setattr(gate, 'breaks', lambda text: controls)
+    test_every_controls_text_is_in_its_file_once()
+    controls['gone'] = ('tools/gate.py', 'no such ' + 'text', '')
+    with pytest.raises(AssertionError):
+        test_every_controls_text_is_in_its_file_once()
 
 
 def test_a_text_that_is_gone_or_there_twice_is_named(tmp_path):
