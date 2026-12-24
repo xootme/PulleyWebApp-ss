@@ -11,10 +11,10 @@ a new Linux build: copy SmallStep's target/linux-static/<version>/small_step_lin
 the version and its small_step_linux.sha256 in LINUX and the version in SMALL_STEP_MIN_VERSION."""
 from pathlib import Path
 
-PIN = ('0.34.0', '0c481a56c6dd5af2b60c2d0dc1ef85a817e0f64b51824e259f535101b8ffd6e0')   # (version, sha256)
+PIN = ('0.43.1', 'e29f9609954aead913a121f821b3a2a1fa302e16fb5cae5c562fabb7b5bd23fa')   # (version, sha256)
 VERSION, SHA256 = PIN
 WINDOWS_DIR = Path(r'C:\Users\cmyer\Documents\small_step\target\windows')
 EXE = str(WINDOWS_DIR / VERSION / 'small_step.exe')
 
-# what production runs: SmallStep's 0.25.0 static Linux build (792c22d)
-LINUX = ('0.25.0', 'b92d19dec0e4b83db3f6568534391a1b36f7c1b8dea4fc2bc16b21ae0d411f8f')   # (version, sha256)
+# what production runs: SmallStep's 0.43.1 static Linux build (3a4163c)
+LINUX = ('0.43.1', 'ed93ea456544d56cbf41782db9baf53701a0e3d7dd4ab86b97643891b24d11b9')   # (version, sha256)

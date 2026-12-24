@@ -350,10 +350,9 @@ def test_random_stl_download(client, random_configs, idx):
 
 
 def _short_hub(warnings, n, dual):
-    """Whether the page warns pulley n's hub too short for its set screw. Its STEP is still made,
-    but small_step grows that hub to fit the hole and the STL doesn't, so only their volumes are
-    not compared (the owner's option c, 2026-11-04). Once small_step refuses such a design (its
-    planned screw_hole_past_hub), its STEP isn't made and this never applies."""
+    """Whether the page warns pulley n's hub too short for its set screw. small_step refuses
+    one its hole doesn't fit in (from 0.36), so there is no STEP to compare; until then it grew that
+    hub and the STL didn't, so only their volumes are not compared (the owner's option c, 2026-11-04)."""
     who = f'Pulley {n}: ' if dual else ''
     return any(w.startswith(f'{who}Hub height too short') for w in warnings)
 

@@ -82,9 +82,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # 0.25.0: a lobed captured-nut hub's lobe is clipped to the rim, so a spoked one no longer
 # overlaps it (0.22.1; 32 of SmallStep's 1152 spoked captured-nut builds lighter by exactly
 # that overlap; the owner's "push" in SmallStep's tab); 0.22.2's edge cache; 0.23-0.25 change
-# no pulley build. bin/small_step_linux is 0.25.0 (792c22d, static), pinned by its sha256 in
+# no pulley build. 0.36: a set screw's hole that doesn't fit its hub is refused, where the hub was
+# quietly made taller (the page warns first, app._hub_too_short); 0.43: faces share their edges and
+# points, so files are about a third smaller, and a solid has its part's name.
+# bin/small_step_linux is 0.43.1 (3a4163c, static), pinned by its sha256 in
 # exporters/small_step_pin.LINUX: raise this only with that binary and that pin.
-SMALL_STEP_MIN_VERSION = (0, 25, 0)
+SMALL_STEP_MIN_VERSION = (0, 43, 1)
 
 _version_checked: dict = {}   # bin_path → True once verified
 # small_step builds a captured nut under a top ring counterbore correctly from

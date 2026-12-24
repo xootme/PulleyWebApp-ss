@@ -147,7 +147,7 @@ def errors():
     A refusal must read the same; what else changed is printed, to be read against what was approved."""
     fake, mode = f'{D}/fake_small_step', f'{D}/fake_mode'
     with open(fake, 'w', newline='\n') as f:
-        f.write(FAKE % (f'{D}/old/bin/small_step_linux', mode))
+        f.write(FAKE % (f'{D}/new/bin/small_step_linux', mode))    # the newer version: each page takes at least its own
     os.chmod(fake, 0o755)
     for v in VERSIONS:
         start(v, fake)

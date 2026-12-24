@@ -124,16 +124,16 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "lanes: no venv folder is copied": (".gitignore", ".venv*/\n", ".venv/\n"),
     # the Windows small_step by path + sha256 (campaign 2026-11-17-small-step-windows-pin)
     "pin: the Windows small_step is the pinned bytes": ("exporters/small_step_pin.py",
-        "PIN = ('0.34.0', '0c481a56", "PIN = ('0.34.0', '0c481a57"),
+        "PIN = ('0.43.1', 'e29f9609", "PIN = ('0.43.1', 'e29f960a"),
     "pin: the night runs the pinned small_step": ("tools/nightly_test.py",
         "from exporters.small_step_pin import EXE as SMALL_STEP  # noqa: E402\n",
         "SMALL_STEP = r'C:\\Users\\cmyer\\Documents\\small_step\\target\\x86_64-pc-windows-gnu\\release\\small_step.exe'\n"),
-    # production's Linux small_step: its bytes and the minimum move together (the 0.25.0 pin, 2026-12-12)
+    # production's Linux small_step: its bytes and the minimum move together (the 0.43.1 pin, 2026-12-24)
     "pin: production ships the pinned Linux bytes": ("exporters/small_step_pin.py",
-        "LINUX = ('0.25.0', 'b92d19de", "LINUX = ('0.25.0', 'b92d19df",
+        "LINUX = ('0.43.1', 'ed93ea45", "LINUX = ('0.43.1', 'ed93ea46",
         {"catcher": "tests/test_small_step_windows_pin.py::test_production_ships_the_pinned_linux_build"}),
     "pin: the minimum is the version that ships": ("exporters/step_worker_ss.py",
-        "SMALL_STEP_MIN_VERSION = (0, 25, 0)", "SMALL_STEP_MIN_VERSION = (0, 26, 0)",
+        "SMALL_STEP_MIN_VERSION = (0, 43, 1)", "SMALL_STEP_MIN_VERSION = (0, 43, 2)",
         {"catcher": "tests/test_small_step_windows_pin.py::test_production_ships_the_pinned_linux_build"}),
     "backup: its run is counted": ("db_offsite_backup.py",
                                    '        with job_use(_env("DATABASE_URL"), "cct-db-backup", "backup"):',
@@ -403,6 +403,11 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "agent: a fix's set is in the API's names": ('agent.py',
         '        option["set"] = dict(option["params"])\n', '',
         {"catcher": 'tests/test_drive_centre.py::test_a_fixs_set_is_accepted_by_the_api'}),
+    # an old design with only a screw diameter (the owner's "short hub a", 2026-12-24)
+    'short hub: an old design is warned': ('app.py', "        need = math.ceil(round((hole + 1.0) * 100, 6) - 1e-9) / 100\n", "        return none\n",
+        {"catcher": 'tests/test_hub_too_short.py::test_an_old_design_with_only_a_diameter'}),
+    'short hub: a captured nut is not': ('app.py', ".strip() or nut or not (count and hole > 0):", ".strip() or not (count and hole > 0):",
+        {"catcher": 'tests/test_hub_too_short.py::test_an_old_design_with_only_a_diameter'}),
     # the gate and comparison scripts say no when they should (2026-12-24)
     'gate: a test run that ran nothing fails': ('tools/gate.py', "if m and int(m[1]) else ['no test passed']", "if True else ['no test passed']",
         {"catcher": 'tests/test_gate_scripts.py::test_a_test_run_must_have_run'}),

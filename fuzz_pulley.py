@@ -313,6 +313,15 @@ def generate_step_and_stl(cfg: dict, ss_bin: str) -> tuple[int, bytes, int, byte
     return step_resp.status_code, step_resp.data, stl_resp.status_code, stl_resp.data
 
 
+def refused_as_warned(cfg: dict, status: int, body: bytes) -> bool:
+    """Whether small_step refused a set screw's hole that doesn't fit its hub (from 0.36) on a design the
+    page warns "Hub height too short" for. The same refusal with no such warning is a failure."""
+    if status != 400 or b'does not fit in a hub' not in body:
+        return False
+    said = json.loads(_fetch('/api/dimensions', dict(cfg, feature_build=1))).get('warnings') or []
+    return any('Hub height too short' in w for w in said)
+
+
 def _fetch(route: str, cfg: dict) -> bytes:
     from app import app as flask_app
     with flask_app.test_client() as c:
@@ -444,7 +453,11 @@ def run(iterations: int | None, duration: float | None, seed: int | None,
 
     start = time.time()
     n = 0
-    skipped = 0
+    skipped = 0            # configs that could not be drawn
+    # Designs small_step refuses because the set screw's hole doesn't fit the hub, as the page warns
+    # (from 0.36; the pin went to 0.43.1 on 2026-12-24, and 0.25.0 grew such a hub, so none was skipped).
+    # Expect about 3 in 100: 10 of 300 with seed 20261224. A clearly larger share needs looking into.
+    too_short = 0
     failures: list[dict] = []
 
     def keep_going() -> bool:
@@ -473,6 +486,11 @@ def run(iterations: int | None, duration: float | None, seed: int | None,
                 try:
                     step_status, step_bytes, stl_status, stl_bytes = \
                         generate_step_and_stl(cfg, ss_bin)
+                    if refused_as_warned(cfg, step_status, step_bytes):
+                        too_short += 1           # no STEP to check: the page says why
+                        record["skipped"] = "hub too short for its set screw"
+                        logf.write(json.dumps(record) + "\n")
+                        continue
                     if step_status != 200 or not step_bytes.startswith(b'ISO-10303-21'):
                         raise RuntimeError(
                             f"STEP generation failed (HTTP {step_status}): {step_bytes[:200]!r}")
@@ -548,6 +566,8 @@ def run(iterations: int | None, duration: float | None, seed: int | None,
     print()
     print(f"=== Fuzz run complete: {n} iterations in {elapsed:.1f}s, "
          f"{len(failures)} failures, {skipped} configs skipped ===")
+    print(f"Hub too short for its set screw, refused as the page warns: {too_short} of {n} "
+          f"({100 * too_short / max(n, 1):.1f} %; about 3 % expected)")
     print(f"Full log: {log_path}")
     if failures:
         print("\nFirst failure:")

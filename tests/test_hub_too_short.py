@@ -50,6 +50,56 @@ def test_quiet_otherwise(client, q):
     assert not _short(r.get_json())
 
 
+OLD = {**{k: v for k, v in BASE.items() if k not in ('hub_screw_size', 'hub_screw_hold')}, 'hub_screw_dia': 5}
+
+
+@pytest.mark.parametrize('q, need, fix', [
+    ({'hub_height': 4}, '6', 6.0), ({'hub_height': 5.9}, '6', 6.0), ({'hub_height': 6}, None, None),
+    ({'hub_screw_dia': 6.35, 'hub_height': 7}, '7.35', 7.5), ({'hub_captured_nut': 1, 'hub_height': 4}, None, None),
+    ({'hub_screw_count': 0, 'hub_height': 4}, None, None)],
+    ids=['4', 'just under', 'tall enough', 'on the 0.5 mm steps', 'captured nut', 'no screw'])
+def test_an_old_design_with_only_a_diameter(client, q, need, fix):
+    """The owner's "short hub a" (2026-12-24): warned before small_step refuses it, and the fix is made."""
+    q = {**OLD, **q}
+    d = client.get('/api/dimensions', query_string=q).get_json()
+    assert _short(d) == ([f'Hub height too short (need ≥ {need} mm for this screw)'] if need else [])
+    r = client.get('/download/step', query_string=q)
+    if need is None:
+        assert r.status_code == 200, r.data[:300]
+        return
+    assert r.status_code == 400 and 'does not fit in a hub' in r.get_json()['error']
+    assert d['fix']['set']['hub1_height'] == fix
+    assert client.get('/download/step', query_string={**q, 'hub_height': fix}).status_code == 200
+
+
+def test_the_fuzzer_skips_only_a_refusal_the_page_warns_of(client):
+    from fuzz_pulley import refused_as_warned
+    said = client.get('/download/step', query_string=BASE)
+    assert said.status_code == 400
+    assert refused_as_warned(BASE, said.status_code, said.data)
+    assert not refused_as_warned({**BASE, 'hub_height': 10}, said.status_code, said.data)     # not warned
+    assert not refused_as_warned(BASE, 400, b'{"error": "something else"}')
+
+
+def test_an_old_pulley_2_is_named(client):
+    p2 = {'dual': 'true', 'center_distance': 151.54, 'p2_teeth': 40, 'p2_bore': 8, 'p2_hub_od': 25,
+          'p2_hub_height': 4, 'p2_hub_screw_count': 1, 'p2_hub_screw_dia': 5, 'hub_height': 10}
+    d = client.get('/api/dimensions', query_string={**OLD, **p2}).get_json()
+    assert _short(d) == ['Pulley 2: Hub height too short (need ≥ 6 mm for this screw)']
+    assert d['fix']['set']['hub2_height'] == 6.0
+
+
+def test_an_agents_check_warns_as_the_page_does(client):
+    """An agent names the screw's size; a bare diameter, which only old links have, is no parameter of its."""
+    design = {'family': 'HTD', 'pitch': '5M', 'teeth': 30, 'bore': 8, 'belt_height': 10, 'hub_od': 30, 'hub_height': 4,
+              'hub_screw_count': 1}
+    r = client.post('/api/v1/check', json={'params': {**design, 'hub_screw_size': 'M5'}})
+    assert r.status_code == 200 and 'Hub height too short (need ≥ 10 mm for M5)' in r.get_json()['warnings']
+    assert r.get_json()['fix']['set']['hub_height'] == 10.0
+    r = client.post('/api/v1/check', json={'params': {**design, 'hub_screw_dia': 5}})
+    assert r.status_code == 400 and r.get_json()['code'] == 'BAD_PARAMS'
+
+
 def test_pulley_2_is_named(client):
     p2 = {'dual': 'true', 'center_distance': 151.54, 'p2_teeth': 40, 'p2_bore': 8,
           'p2_hub_od': 25, 'p2_hub_height': 4, 'p2_hub_screw_count': 1, 'p2_hub_screw_size': 'M4',

@@ -1783,11 +1783,12 @@ def _hub_too_short(args, pfx, n, who, fix_size=None):
     """A hub too short for its set screw's hole (_hub_height_needed): the page's own hub rule
     (_validateHub, "Hub height too short (need ≥ 10 mm for M5)"), until 2026-11-02 shown only
     in the browser's hub panel. Shorter, the screw's hole breaks out of the hub's top and
-    bottom in the STL, and small_step quietly builds a taller hub than asked (its plan_hub:
-    hole + 1 mm), so the two files disagreed (the night random test's +1.98 %, a GT 5M 53T with
+    bottom in the STL, and small_step refuses a hub under the hole + 1 mm (from 0.36; until
+    then it quietly built a taller hub than asked), so the two files disagreed (the night random test's +1.98 %, a GT 5M 53T with
     an M5 on a 3.8 mm hub; the owner's option b, 2026-11-02). Every hold the page has (thread,
-    captured nut, heat-set insert); a design from before screws had names isn't checked, as
-    with the other screw rules. Returns ([warning], (a) {element id: value}, [change text],
+    captured nut, heat-set insert). A design from before screws had names, with only a hole
+    diameter, is held to what small_step makes, the hole + 1 mm (none for a captured nut), with
+    (a) alone (the owner's "short hub a", 2026-12-24). Returns ([warning], (a) {element id: value}, [change text],
     (b) {element id: value}, [change text], (c) {element id: value}, [change text]); (a) is
     the height the rule asks for, up to the field's 0.5 mm steps, of `fix_size` when the
     Auto-fix also changes the screw (none when the hub is already tall enough for that one);
@@ -1801,12 +1802,18 @@ def _hub_too_short(args, pfx, n, who, fix_size=None):
     except ValueError:
         return none
     hub_h = _safe_float(args.get(f'{pfx}hub_height'), 0.0)
-    if screw is None or hub_h <= 0 or _safe_float(args.get(f'{pfx}hub_od'), 0.0) <= 0:
+    if hub_h <= 0 or _safe_float(args.get(f'{pfx}hub_od'), 0.0) <= 0:
         return none
-    need = _hub_height_needed(screw)
+    if screw is None:
+        _od, _h, hole, count, nut, *_ = _parse_hub_params(args, pfx)
+        if (args.get(f'{pfx}hub_screw_size') or '').strip() or nut or not (count and hole > 0):
+            return none
+        need = math.ceil(round((hole + 1.0) * 100, 6) - 1e-9) / 100
+    else:
+        need = _hub_height_needed(screw)
     if hub_h >= need - 1e-9:
         return none
-    name = 'this screw' if screw.size == 'Custom' else screw.size
+    name = 'this screw' if screw is None or screw.size == 'Custom' else screw.size
 
     def as_size(size):                   # the same hub's screw in another size, held the same way
         return _set_screw({**dict(args.items()), f'{pfx}hub_screw_size': size}, pfx)
@@ -1816,6 +1823,8 @@ def _hub_too_short(args, pfx, n, who, fix_size=None):
         return {f'hub{n}_height': up}, [f'{who}hub height {hub_h:g} → {up:g} mm']
 
     warn = [f'{who}Hub height too short (need ≥ {need:g} mm for {name})']
+    if screw is None:
+        return (warn, *taller(need), {}, [], {}, [])
     if fix_size and fix_size != screw.size:
         need = _hub_height_needed(as_size(fix_size))
         if hub_h >= need - 1e-9:

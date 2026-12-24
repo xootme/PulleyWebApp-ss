@@ -135,6 +135,21 @@ def test_a_refused_setting_is_never_charged(paid):
     assert 'spend' not in [row['kind'] for row in paid.tokens.history(paid.acct)]
 
 
+def test_a_screw_small_step_refuses_costs_nothing(paid, monkeypatch):
+    """A set screw too big for a short hub (small_step 0.36's refusal; the owner's "short hub a", 2026-12-24),
+    from the link and from the page's background job."""
+    q = dict(family='HTD', pitch='5M', teeth='20', bore='8', belt_height='10', hub_od='24', hub_height='4',
+             hub_screw_dia='5', hub_screw_count='1')
+    r = paid.client.get('/download/step', query_string=q, headers=paid.auth)
+    assert r.status_code == 400 and 'does not fit in a hub' in r.get_json()['error']
+    assert paid.balance() == 20
+    monkeypatch.setenv('PULLEY_TESTING', '1')
+    r = paid.client.post('/api/download/step-async', headers=paid.auth, json=q)
+    status = paid.client.get(r.get_json()['status_url']).get_json()
+    assert status['status'] == 'failed' and 'does not fit in a hub' in status['error']
+    assert paid.balance() == 20
+
+
 def test_not_enough_tokens_is_402_and_nothing_is_generated(paid):
     paid.tokens.credit(paid.acct, -18, kind='adjust')     # balance 2
     r = _get(paid, '/download/step')
