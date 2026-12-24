@@ -403,6 +403,17 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "agent: a fix's set is in the API's names": ('agent.py',
         '        option["set"] = dict(option["params"])\n', '',
         {"catcher": 'tests/test_drive_centre.py::test_a_fixs_set_is_accepted_by_the_api'}),
+    # the gate and comparison scripts say no when they should (2026-12-24)
+    'gate: a test run that ran nothing fails': ('tools/gate.py', "if m and int(m[1]) else ['no test passed']", "if True else ['no test passed']",
+        {"catcher": 'tests/test_gate_scripts.py::test_a_test_run_must_have_run'}),
+    'gate: every named control must have been caught': ('tools/gate.py', "for n in named if n not in caught]", "for n in named if False]",
+        {"catcher": 'tests/test_gate_scripts.py::test_a_control_run_must_have_caught_each_named_one'}),
+    'gate: a control text is there exactly once': ('tools/gate.py', "        if n != 1:\n", "        if n < 1:\n",
+        {"catcher": 'tests/test_gate_scripts.py::test_a_text_that_is_gone_or_there_twice_is_named'}),
+    'compare: a shape past the limit is a fault': ('tools/compare_stl.py', "if not r['off'] <= limit]", "if False]",
+        {"catcher": 'tests/test_gate_scripts.py::test_a_shape_too_far_an_open_file_and_a_new_status_are_faults'}),
+    'compare: a name the app gave must be there whole': ('tools/compare_step.py', "for n in asked if n not in new]", "for n in asked if False]",
+        {"catcher": 'tests/test_gate_scripts.py::test_a_garbled_or_changed_name_is_a_fault'}),
     # STEP is made in the web process (review part 2, the owner's "review go", 2026-12-23): what the
     # separate Python gave is kept, one control for each
     'step: made in this process': ('app.py',
