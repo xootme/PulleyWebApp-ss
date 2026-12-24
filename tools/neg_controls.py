@@ -414,6 +414,17 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         {"catcher": 'tests/test_gate_scripts.py::test_a_shape_too_far_an_open_file_and_a_new_status_are_faults'}),
     'compare: a name the app gave must be there whole': ('tools/compare_step.py', "for n in asked if n not in new]", "for n in asked if False]",
         {"catcher": 'tests/test_gate_scripts.py::test_a_garbled_or_changed_name_is_a_fault'}),
+    # a spoked pulley is joined as outlines (the owner's "triangles yes", 2026-12-24)
+    'spokes: full height is one outline': ('exporters/step_exporter.py', "    if web_h >= height - 1e-9:\n", "    if False:\n",
+        {"catcher": 'tests/test_spoked_body.py::test_full_height_spokes_join_no_solids'}),
+    'spokes: no triangle of no width in the file': ('exporters/step_exporter.py', "    if flat.any():\n", "    if False:\n",
+        {"catcher": 'tests/test_spoked_body.py::test_the_file_is_closed'}),
+    'spokes: thin ones are trimmed of the teeth': ('exporters/step_exporter.py', "        web = _trimmed_web(web, hub, rim, r_hub, r_rim, bore_2d)\n", "        pass\n",
+        {"catcher": 'tests/test_spoked_body.py::test_thin_spokes_bring_no_teeth'}),
+    'spokes: the trimmed web reaches the hub and rim': ('exporters/step_exporter.py', "ring = centre.buffer((r_rim + root) / 2.0, resolution=64)", "ring = centre.buffer(r_rim - 1.0, resolution=64); return web.intersection(ring)",
+        {"catcher": 'tests/test_spoked_body.py::test_the_shape_is_the_same'}),
+    'spokes: thin ones are centred': ('exporters/step_exporter.py', "m.apply_translation([0.0, 0.0, (height - h) / 2.0])", "m.apply_translation([0.0, 0.0, 0.0])",
+        {"catcher": 'tests/test_spoked_body.py::test_the_shape_is_the_same'}),
     # the belt is centred on the pulleys in a drive's STEP (the owner's "belt centre yes", 2026-12-24)
     'belt: centred in the assembly STEP': ('exporters/assembly.py', '_place(0.0, A._belt_z(args), 0.0)', '_place(0.0, 0.0, 0.0)',
         {"catcher": 'tests/test_belt_centre.py::test_the_belt_is_centred_in_the_file'}),

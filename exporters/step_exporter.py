@@ -881,7 +881,6 @@ def generate_pulley_stl(
 
     _spokes_built = None               # (spoke height, spoke hub radius) once built
     if spoke_count > 0 and spoke_width_mm > 0.0:
-        from exporters.png_exporter import _spoke_void_polygons
         _R_hub_s = (spoke_hub_od_mm / 2.0) if spoke_hub_od_mm > 0.0 else (bore_mm / 2.0 + 1.0)
         _R_tr    = min(math.hypot(x, y) for x, y in outline)
         _R_rim_s = max(_R_tr - rim_depth_mm, _R_hub_s + 1.0)
@@ -890,54 +889,8 @@ def generate_pulley_stl(
             spk_h = min(spoke_height_mm, belt_height_mm) if spoke_height_mm > 0.0 else belt_height_mm
             _spokes_built = (spk_h, _R_hub_s)
 
-            # 1. Hub Cylinder (Full Height)
-            hub_cyl = trimesh.creation.cylinder(radius=_R_hub_s, height=belt_height_mm, sections=64)
-            hub_cyl.apply_translation([0, 0, belt_height_mm / 2.0])
-
-            # 2. Rim Mesh (Full Height)
-            # buffer(0) on both operands cleans up near-coincident edges that
-            # cause TopologyException in Shapely's GEOS difference operation
-            rim_circle = ShapelyPoint(0, 0).buffer(_R_rim_s, resolution=64).buffer(0)
-            rim_poly = outer_poly.buffer(0).difference(rim_circle)
-            rim_poly = shapely_orient(_largest_poly(rim_poly), sign=1.0)
-            rim_mesh = trimesh.creation.extrude_polygon(rim_poly, belt_height_mm)
-            rim_mesh.fix_normals()
-
-            # 3. Spoke Web Mesh (Partial Height)
-            spoke_poly = outer_poly
-            _vp_shapes = []
-            for vp in _spoke_void_polygons(_R_hub_s, _R_rim_s, spoke_count, spoke_width_mm,
-                                           fillet_tip_mm=fillet_tip_mm, fillet_base_mm=fillet_base_mm):
-                if len(vp) < 3:
-                    continue
-                vp_shape = ShapelyPolygon(vp).simplify(0.05, preserve_topology=True).buffer(0)
-                vp_shape = shapely_orient(vp_shape, sign=1.0)
-                if vp_shape.is_valid and vp_shape.area > 0.1:
-                    _vp_shapes.append(vp_shape)
-            if _vp_shapes:
-                spoke_poly = spoke_poly.difference(shapely_unary_union(_vp_shapes))
-
-            spoke_poly = shapely_orient(_largest_poly(spoke_poly), sign=1.0)
-            web_mesh = trimesh.creation.extrude_polygon(spoke_poly, spk_h)
-            web_mesh.fix_normals()
-            slab_offset = (belt_height_mm - spk_h) / 2.0
-            web_mesh.apply_translation([0, 0, slab_offset])
-
-            # Union the pieces together
-            union_parts = []
-            for m in [hub_cyl, rim_mesh, web_mesh]:
-                if getattr(m, 'is_volume', False):
-                    union_parts.append(m)
-                elif not m.is_watertight:
-                    trimesh.repair.fill_holes(m)
-                    m.fix_normals()
-                    if getattr(m, 'is_volume', False):
-                        union_parts.append(m)
-
-            try:
-                body = trimesh.boolean.union(union_parts, engine='manifold')
-            except Exception:
-                body = web_mesh
+            body = _spoked_body(outer_poly, _R_hub_s, _R_rim_s, spoke_count, spoke_width_mm, fillet_tip_mm,
+                                fillet_base_mm, belt_height_mm, spk_h, hub_quarter=16)
         else:
             body = trimesh.creation.extrude_polygon(outer_poly, belt_height_mm)
             body.fix_normals()
@@ -978,7 +931,7 @@ def generate_pulley_stl(
                                spline=spline,
                                cuts_out=cuts_out,
                                print_mm=print_extra_mm)
-    return result.export(file_type='stl')
+    return _stl_bytes(result)
 
 
 def _cq_spline_solid(spline, height: float, z0: float):
@@ -1861,6 +1814,88 @@ def _largest_poly(geom):
     return geom
 
 
+def _stl_bytes(mesh) -> bytes:
+    """The mesh as an STL without its triangles of no width. An STL holds 32-bit numbers: where a hub sits on
+    a spoke hub of its own diameter, the join leaves corners that round into one point, and the triangle
+    between them made the file read as open (2026-12-24). Its neighbours meet without it."""
+    t = mesh.triangles.astype('float32')
+    flat = ((t == t[:, [1, 2, 0]]).all(axis=2)).any(axis=1)
+    if flat.any():
+        mesh = mesh.copy()
+        mesh.update_faces(~flat)
+    return mesh.export(file_type='stl')
+
+
+def _spoked_body(outer_poly, r_hub, r_rim, spoke_count, spoke_width_mm, fillet_tip_mm, fillet_base_mm,
+                 height, web_h, bore_2d=None, hub_quarter=64):
+    """A spoked pulley's body without its hub's upper part: hub and rim `height` tall, the spokes between
+    them `web_h` tall and centred. Closed, from z = 0.
+
+    Joined as outlines where it can be (2026-12-24, the owner's "triangles yes"): joining three solids
+    whose walls lie on each other, the teeth above all, was about 3 s of a spoked STL's work. Spokes as
+    tall as the pulley are one outline, extruded once. Thinner ones are still joined as solids, but the
+    spokes' own is trimmed to run from inside the hub to inside the rim, so no walls coincide."""
+    from exporters.png_exporter import _spoke_void_polygons
+
+    def less_bore(poly):
+        poly = poly.difference(bore_2d) if bore_2d is not None else poly
+        return shapely_orient(_largest_poly(poly), sign=1.0)
+
+    centre = ShapelyPoint(0, 0)
+    # buffer(0) cleans up near-coincident edges that make GEOS's difference fail
+    hub = less_bore(centre.buffer(r_hub, resolution=hub_quarter))
+    rim = less_bore(outer_poly.buffer(0).difference(centre.buffer(r_rim, resolution=64).buffer(0)))
+    voids = []
+    for vp in _spoke_void_polygons(r_hub, r_rim, spoke_count, spoke_width_mm,
+                                   fillet_tip_mm=fillet_tip_mm, fillet_base_mm=fillet_base_mm):
+        if len(vp) < 3:
+            continue
+        shape = shapely_orient(ShapelyPolygon(vp).simplify(0.05, preserve_topology=True).buffer(0), sign=1.0)
+        if shape.is_valid and shape.area > 0.1:
+            voids.append(shape)
+    web = less_bore(outer_poly.difference(shapely_unary_union(voids)) if voids else outer_poly)
+
+    if web_h >= height - 1e-9:
+        flat = shapely_unary_union([hub, rim, web])
+        if flat.geom_type == 'Polygon' and flat.is_valid:
+            body = trimesh.creation.extrude_polygon(shapely_orient(flat, sign=1.0), height)
+            if body.is_volume:
+                return body
+    else:
+        web = _trimmed_web(web, hub, rim, r_hub, r_rim, bore_2d)
+
+    parts = []
+    for poly, h in ((hub, height), (rim, height), (web, web_h)):
+        m = trimesh.creation.extrude_polygon(poly, h)
+        m.fix_normals()
+        if not m.is_volume and not m.is_watertight:
+            trimesh.repair.fill_holes(m)
+            m.fix_normals()
+        m.apply_translation([0.0, 0.0, (height - h) / 2.0])
+        parts.append(m)
+    try:
+        return trimesh.boolean.union([m for m in parts if m.is_volume], engine='manifold')
+    except Exception:
+        return parts[2]
+
+
+def _trimmed_web(web, hub, rim, r_hub, r_rim, bore_2d):
+    """The spokes' outline from half way into the hub to half way into the rim, or `web` itself when
+    what that drops wouldn't all lie inside the hub and the rim."""
+    centre = ShapelyPoint(0, 0)
+    root = rim.exterior.distance(centre)                       # the tooth roots' nearest point
+    inside = max((math.hypot(x, y) for x, y in bore_2d.exterior.coords), default=0.0) if bore_2d is not None else 0.0
+    ring = centre.buffer((r_rim + root) / 2.0, resolution=64)
+    if inside < r_hub:
+        ring = ring.difference(centre.buffer((inside + r_hub) / 2.0, resolution=64))
+    trimmed = web.intersection(ring)
+    if trimmed.geom_type != 'Polygon' or not trimmed.is_valid:
+        return web
+    if web.difference(trimmed).difference(hub.union(rim)).area > 1e-6:
+        return web
+    return shapely_orient(trimmed, sign=1.0)
+
+
 def _clean_void(void, min_area: float = 1.0):
     """Drop zero-area Shapely float artifacts from a spoke void MultiPolygon.
 
@@ -2096,7 +2131,6 @@ def _build_pulley_mesh(family, pitch, num_teeth, bore_mm, belt_height_mm,
 
     # ── Spoke voids ───────────────────────────────────────────────────────────
     if spoke_count > 0 and spoke_width_mm > 0.0:
-        from exporters.png_exporter import _spoke_void_polygons
         _R_hub_s = (spoke_hub_od_mm / 2.0) if spoke_hub_od_mm > 0.0 else (bore_mm / 2.0 + 1.0)
         _R_tr    = min(math.hypot(x, y) for x, y in outline)
         _R_rim_s = max(_R_tr - rim_depth_mm, _R_hub_s + 1.0)
@@ -2104,56 +2138,8 @@ def _build_pulley_mesh(family, pitch, num_teeth, bore_mm, belt_height_mm,
         if _R_hub_s < _R_tr and _R_rim_s < _R_tr and _R_hub_s > bore_mm / 2.0:
             spk_h = min(spoke_height_mm, belt_height_mm) if spoke_height_mm > 0.0 else belt_height_mm
 
-            # 1. Hub Cylinder (Full Height, minus bore)
-            hub_circle = ShapelyPoint(0, 0).buffer(_R_hub_s, resolution=64)
-            hub_poly = hub_circle.difference(bore_2d) if bore_2d is not None else hub_circle
-            hub_poly = shapely_orient(_largest_poly(hub_poly), sign=1.0)
-            hub_cyl = trimesh.creation.extrude_polygon(hub_poly, belt_height_mm)
-            hub_cyl.fix_normals()
-
-            # 2. Rim Mesh (Full Height, minus bore)
-            rim_circle = ShapelyPoint(0, 0).buffer(_R_rim_s, resolution=64).buffer(0)
-            rim_poly = outer_poly.buffer(0).difference(rim_circle)
-            rim_poly = rim_poly.difference(bore_2d) if bore_2d is not None else rim_poly
-            rim_poly = shapely_orient(_largest_poly(rim_poly), sign=1.0)
-            rim_mesh = trimesh.creation.extrude_polygon(rim_poly, belt_height_mm)
-            rim_mesh.fix_normals()
-
-            # 3. Spoke Web Mesh (Partial Height, minus bore)
-            spoke_poly = outer_poly
-            _vp_shapes = []
-            for vp in _spoke_void_polygons(_R_hub_s, _R_rim_s, spoke_count, spoke_width_mm,
-                                           fillet_tip_mm=fillet_tip_mm, fillet_base_mm=fillet_base_mm):
-                if len(vp) < 3:
-                    continue
-                vp_shape = ShapelyPolygon(vp).simplify(0.05, preserve_topology=True).buffer(0)
-                vp_shape = shapely_orient(vp_shape, sign=1.0)
-                if vp_shape.is_valid and vp_shape.area > 0.1:
-                    _vp_shapes.append(vp_shape)
-            if _vp_shapes:
-                spoke_poly = spoke_poly.difference(shapely_unary_union(_vp_shapes))
-
-            spoke_poly = spoke_poly.difference(bore_2d) if bore_2d is not None else spoke_poly
-            spoke_poly = shapely_orient(_largest_poly(spoke_poly), sign=1.0)
-            web_mesh = trimesh.creation.extrude_polygon(spoke_poly, spk_h)
-            web_mesh.fix_normals()
-            slab_offset = (belt_height_mm - spk_h) / 2.0
-            web_mesh.apply_translation([0, 0, slab_offset])
-
-            union_parts = []
-            for m in [hub_cyl, rim_mesh, web_mesh]:
-                if getattr(m, 'is_volume', False):
-                    union_parts.append(m)
-                elif not m.is_watertight:
-                    trimesh.repair.fill_holes(m)
-                    m.fix_normals()
-                    if getattr(m, 'is_volume', False):
-                        union_parts.append(m)
-
-            try:
-                belt_mesh = trimesh.boolean.union(union_parts, engine='manifold')
-            except Exception:
-                belt_mesh = web_mesh
+            belt_mesh = _spoked_body(outer_poly, _R_hub_s, _R_rim_s, spoke_count, spoke_width_mm, fillet_tip_mm,
+                                     fillet_base_mm, belt_height_mm, spk_h, bore_2d=bore_2d)
         else:
             belt_mesh = trimesh.creation.extrude_polygon(outer_poly, belt_height_mm)
             belt_mesh.fix_normals()
@@ -2597,7 +2583,7 @@ def generate_drive_stl_preview(
     if not export_parts:
         raise ValueError('No geometry to export')
 
-    return trimesh.util.concatenate(export_parts).export(file_type='stl')
+    return _stl_bytes(trimesh.util.concatenate(export_parts))
 
 
 def generate_pulley_stl_preview(
@@ -2667,7 +2653,7 @@ def generate_pulley_stl_preview(
             print(f'[preview] socket subtraction failed: {_e}', flush=True)
     if centre:
         mesh.apply_translation(-mesh.centroid)
-    return mesh.export(file_type='stl')
+    return _stl_bytes(mesh)
 
 
 def generate_belt_step(
