@@ -414,6 +414,11 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         {"catcher": 'tests/test_gate_scripts.py::test_a_shape_too_far_an_open_file_and_a_new_status_are_faults'}),
     'compare: a name the app gave must be there whole': ('tools/compare_step.py', "for n in asked if n not in new]", "for n in asked if False]",
         {"catcher": 'tests/test_gate_scripts.py::test_a_garbled_or_changed_name_is_a_fault'}),
+    # nan and inf in the threaded-hole settings (the owner's "screw nan yes", 2026-12-24)
+    'screw: nan and inf are refused': ('geometry/set_screw.py', "    if not math.isfinite(value):", "    if False:",
+        {"catcher": 'tests/test_screw_nan.py::test_refused_with_the_default'}),
+    'screw: ordinary numbers are clamped': ('geometry/set_screw.py', "return min(limits[1], max(limits[0], value))", "return value",
+        {"catcher": 'tests/test_screw_nan.py::test_ordinary_numbers_are_held_to_their_limits'}),
     # a spoked pulley is joined as outlines (the owner's "triangles yes", 2026-12-24)
     'spokes: full height is one outline': ('exporters/step_exporter.py', "    if web_h >= height - 1e-9:\n", "    if False:\n",
         {"catcher": 'tests/test_spoked_body.py::test_full_height_spokes_join_no_solids'}),

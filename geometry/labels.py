@@ -198,6 +198,8 @@ def _applies(p, args, prefix: str) -> bool:
 def check(args) -> None:
     """Raise SettingError for the first setting in `args` the page couldn't have sent;
     a blank or missing one takes the app's default, as before."""
+    from geometry import set_screw
+    set_screw.thread_settings(args)          # its nan and inf, with the default as the Auto-fix
     for prefix in ("", "p2_"):
         for name in SETTINGS:
             p = limits().get(name)

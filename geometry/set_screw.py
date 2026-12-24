@@ -66,15 +66,23 @@ def _num(args, key, default):
         return default
 
 
+def _percent(args, key, default, limits) -> float:
+    """A threaded-hole percentage, held to its limits; nan and inf are refused with the default as the
+    Auto-fix, not taken for a limit (the owner's "screw nan yes", 2026-12-24; Gear and Sprocket alike)."""
+    value = _num(args, key, default)
+    if not math.isfinite(value):
+        from geometry import labels
+        raise labels.SettingError(f"{labels.label(key)} must be a whole number.", labels.field(key), f"{default:g}")
+    return min(limits[1], max(limits[0], value))
+
+
 def thread_settings(args) -> dict:
-    """The design's threaded-hole settings, defaulted and clamped."""
+    """The design's threaded-hole settings, defaulted and clamped; SettingError for nan or inf."""
     shape = args.get("screw_hole_shape", DEFAULT_SHAPE)
     if shape not in HOLE_SHAPES:
         shape = DEFAULT_SHAPE
-    lo, hi = ENGAGEMENT_RANGE
-    engagement = min(hi, max(lo, _num(args, "thread_engagement", DEFAULT_ENGAGEMENT)))
-    lo, hi = HEX_FLAT_RANGE
-    hex_flat = min(hi, max(lo, _num(args, "hex_flat", DEFAULT_HEX_FLAT)))
+    engagement = _percent(args, "thread_engagement", DEFAULT_ENGAGEMENT, ENGAGEMENT_RANGE)
+    hex_flat = _percent(args, "hex_flat", DEFAULT_HEX_FLAT, HEX_FLAT_RANGE)
     return {"shape": shape, "engagement_percent": engagement, "hex_flat_percent": hex_flat}
 
 

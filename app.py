@@ -3196,7 +3196,10 @@ def api_screws():
     (screw_hole_shape, thread_engagement, hex_flat) — the Threaded screw
     holes dialog's examples and the hub panel's note (ADR-013)."""
     from geometry import set_screw
-    return jsonify(set_screw.holes_for(request.args))
+    try:
+        return jsonify(set_screw.holes_for(request.args))
+    except _labels.SettingError as e:
+        return jsonify(error=str(e), field=e.field, fix=e.fix), 400
 
 
 @app.route('/api/spoke-fit')
