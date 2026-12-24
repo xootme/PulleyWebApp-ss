@@ -18,7 +18,8 @@ on the z axis, the pulley body from z = 0 up. The parts:
              makes (its flanges, plates and separate top inside). A drive's are
              placed as the existing two-pulley STEP placed them: pulley 2 at the
              centre distance on +x, each turned so its teeth mesh with the belt.
-  belt       a drive's, "make": {"kind": "belt"}, where the belt STEP puts it.
+  belt       a drive's, "make": {"kind": "belt"}, centred on the pulleys' width as in
+             the 3D view (app._belt_z).
   shaft      a splined bore's sample shaft (nominal: STEP is never compensated),
              ONE part of stacked "bodies" (cct_common.assembly_step.shaft_part) —
              the spline's outline, and at each ring's groove the outline clipped
@@ -175,7 +176,7 @@ def manifest(args, only=None) -> dict:
                       "placement": _place(x[n], 0.0, rot[n]), "color": colors.PULLEY[n]})
     if belt:
         add("belt", {"name": f"{family}-{pitch}-belt", "make": {"kind": "belt"},
-                     "placement": _place(0.0, 0.0, 0.0), "color": colors.BELT})
+                     "placement": _place(0.0, A._belt_z(args), 0.0), "color": colors.BELT})
     for n in teeth:
         _spline_parts(args, n, stems[n], x[n], rot[n], add)
     return {"name": name, "parts": parts}

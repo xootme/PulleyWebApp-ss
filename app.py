@@ -3824,22 +3824,7 @@ def download_all_step():
 
         # Belt uses raw belt_height (no clearance added — _parse_stl_params adds
         # clearance for pulleys, but the belt geometry is independent of clearance).
-        belt_kw = None
-        if dual:
-            key   = _resolve_key(kw1['family'], kw1['pitch'])
-            spec  = PULLEY_SPECS.get(key, {}) if key else {}
-            pitch_mm   = spec.get('pitch', 5.0)
-            center_dist, n_belt = _drive_centre(request.args, pitch_mm, kw1['num_teeth'], kw2['num_teeth'])
-            raw_belt_h  = max(1.0, float(request.args.get('belt_height', 10.0)))
-            belt_kw = dict(
-                family         = kw1['family'],
-                pitch          = kw1['pitch'],
-                num_teeth_left = kw1['num_teeth'],
-                num_teeth_right= kw2['num_teeth'],
-                center_dist_mm = center_dist,
-                belt_height_mm = raw_belt_h,
-                n_belt_teeth   = n_belt if int(request.args.get('n_belt', 0)) else 0,
-            )
+        belt_kw = _belt_step_kw(request.args, kw1, kw2) if dual else None
 
         _t1 = kw1['num_teeth']
         _fname_stem = (f'{kw1["family"]}-{kw1["pitch"]}-{_t1}T+{kw2["num_teeth"]}T-all'
@@ -4957,6 +4942,12 @@ def _step_kw_of(args, pfx):
     )
 
 
+def _belt_z(args) -> float:
+    """How far up a drive's pulleys the belt starts: centred on them, half the extra face width each
+    side, as the 3D view has it (the owner's "belt centre yes", 2026-12-24)."""
+    return max(0.0, _safe_float(args.get('clearance_height'), 0.0)) / 2.0
+
+
 def _belt_step_kw(args, kw1, kw2):
     """The worker's belt keywords for a drive (both pulleys' keywords from _step_kw_of)."""
     key = _resolve_key(kw1['family'], kw1['pitch'])
@@ -4970,6 +4961,7 @@ def _belt_step_kw(args, kw1, kw2):
         center_dist_mm = centre,
         belt_height_mm = max(1.0, float(args.get('belt_height', 10.0))),
         n_belt_teeth   = n_belt if int(args.get('n_belt', 0)) else 0,
+        z_mm           = _belt_z(args),          # in the all-parts file; an assembly's manifest places it
     )
 
 

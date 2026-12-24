@@ -242,14 +242,14 @@ def _run_cmd(cmd) -> bytes:
     return result.stdout
 
 
-def _translate_step_x(step_bytes: bytes, dx: float) -> bytes:
-    """Translate a STEP B-rep solid by dx along X.
+def _translate_step(step_bytes: bytes, dx: float = 0.0, dz: float = 0.0) -> bytes:
+    """Translate a STEP B-rep solid by dx along X and dz along Z.
 
     Only CARTESIAN_POINT coordinates are positions; DIRECTION/VECTOR entities are
-    orientation vectors and must NOT be shifted. Adding dx to the X of every
+    orientation vectors and must NOT be shifted. Adding dx and dz to every
     CARTESIAN_POINT cleanly translates the solid in place.
     """
-    if not dx or not step_bytes:
+    if not (dx or dz) or not step_bytes:
         return step_bytes
     text = step_bytes.decode('utf-8', errors='replace')
 
@@ -263,10 +263,9 @@ def _translate_step_x(step_bytes: bytes, dx: float) -> bytes:
     )
 
     def _shift(mo):
-        x = float(mo.group(2)) + dx
-        # STEP-friendly number: trim trailing zeros but keep a trailing dot.
-        xs = repr(x)
-        return f"{mo.group(1)}{xs}{mo.group(3)}{mo.group(4)}{mo.group(5)}{mo.group(6)}{mo.group(7)}"
+        xs = repr(float(mo.group(2)) + dx) if dx else mo.group(2)
+        zs = repr(float(mo.group(6)) + dz) if dz else mo.group(6)
+        return f"{mo.group(1)}{xs}{mo.group(3)}{mo.group(4)}{mo.group(5)}{zs}{mo.group(7)}"
 
     text = pat.sub(_shift, text)
     return text.encode('utf-8')
@@ -864,14 +863,15 @@ def _build(params: dict, ss_bin: str) -> bytes:
             p2_bytes = _rotate_step_z(p2_bytes, phi_right)
             cdist = float(belt_kw.get('center_dist_mm', 0.0)) if belt_kw else 0.0
             if cdist:
-                p2_bytes = _translate_step_x(p2_bytes, cdist)
+                p2_bytes = _translate_step(p2_bytes, dx=cdist)
             p2_bytes = _rename_step_products(p2_bytes, ' 2', prefix2)
             parts.append(p2_bytes)
 
         if belt_kw:
             n_belt = int(belt_kw.get('n_belt_teeth', 0))
             belt_prefix = f'{family}-{pitch}-{n_belt}T' if n_belt else f'{family}-{pitch}'
-            parts.append(_rename_step_products(_generate_belt_bytes(belt_kw, ss_bin), prefix=belt_prefix))
+            belt = _translate_step(_generate_belt_bytes(belt_kw, ss_bin), dz=float(belt_kw.get('z_mm', 0.0)))
+            parts.append(_rename_step_products(belt, prefix=belt_prefix))
 
         label = f'{family}-{pitch}-assembly'
         return _merge_steps(parts, label)

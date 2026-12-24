@@ -365,8 +365,8 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "        center_dist, _n = (float(request.args.get('center_distance', 100.0)), 0)\n\n        try:",
         {"catcher": 'tests/test_drive_centre.py::test_a_route_builds_at_checks_spacing'}),
     'drive centre: the all-parts STEP': ('app.py',
-        "_drive_centre(request.args, pitch_mm, kw1['num_teeth'], kw2['num_teeth'])",
-        "(float(request.args.get('center_distance', 100.0)), 0)",
+        "        belt_kw = _belt_step_kw(request.args, kw1, kw2) if dual else None\n",
+        "        belt_kw = dict(_belt_step_kw(request.args, kw1, kw2), center_dist_mm=float(request.args.get('center_distance', 100.0))) if dual else None\n",
         {"catcher": 'tests/test_drive_centre.py::test_a_route_builds_at_checks_spacing'}),
     'drive centre: the belt STL': ('app.py',
         "        center_dist, _n = _drive_centre(request.args, spec['pitch'], num_teeth1, num_teeth2)\n\n        mesh",
@@ -414,6 +414,13 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         {"catcher": 'tests/test_gate_scripts.py::test_a_shape_too_far_an_open_file_and_a_new_status_are_faults'}),
     'compare: a name the app gave must be there whole': ('tools/compare_step.py', "for n in asked if n not in new]", "for n in asked if False]",
         {"catcher": 'tests/test_gate_scripts.py::test_a_garbled_or_changed_name_is_a_fault'}),
+    # the belt is centred on the pulleys in a drive's STEP (the owner's "belt centre yes", 2026-12-24)
+    'belt: centred in the assembly STEP': ('exporters/assembly.py', '_place(0.0, A._belt_z(args), 0.0)', '_place(0.0, 0.0, 0.0)',
+        {"catcher": 'tests/test_belt_centre.py::test_the_belt_is_centred_in_the_file'}),
+    'belt: centred in the all-parts STEP': ('exporters/step_worker_ss.py', "dz=float(belt_kw.get('z_mm', 0.0))", 'dz=0.0',
+        {"catcher": 'tests/test_belt_centre.py::test_the_belt_is_centred_in_the_file'}),
+    'belt: where the 3D view has it': ('app.py', "args.get('clearance_height'), 0.0)) / 2.0", "args.get('clearance_height'), 0.0)) / 3.0",
+        {"catcher": 'tests/test_belt_centre.py::test_the_step_and_the_3d_view_agree'}),
     # STEP is made in the web process (review part 2, the owner's "review go", 2026-12-23): what the
     # separate Python gave is kept, one control for each
     'step: made in this process': ('app.py',
