@@ -2052,6 +2052,25 @@ def correct_center_distance(pitch_mm: float, left_teeth: int, right_teeth: int,
     return L_target, n_belt, (C_lo + C_hi) / 2.0
 
 
+DEFAULT_CENTRE_MM = 100.0        # a drive that names no centre distance
+CENTRE_ROUNDING_MM = 0.005       # the page sends its Centre Distance box, to 0.01 mm
+
+
+def settle_centre(pitch_mm: float, left_teeth: int, right_teeth: int, sent: float = DEFAULT_CENTRE_MM):
+    """The one place a drive's spacing is settled: check, every drive file and every picture.
+
+    Returns (n_belt_teeth, centre, built): the belt the sent centre asks for, the exact
+    centre that belt gives (what check reports), and the centre a file is built at. That is
+    the exact one, unless the sent one already is it as the page rounds it: then it is built
+    as sent, so a file asked for with a settled centre stays the same to the byte.
+
+    2026-12-23: files took the sent centre as it was, and the touching pitch circles when
+    there was none, so an agent's drive could come at another spacing than check gave it."""
+    sent = float(sent)
+    _length, n_belt, centre = correct_center_distance(pitch_mm, left_teeth, right_teeth, sent)
+    return n_belt, centre, sent if abs(sent - centre) <= CENTRE_ROUNDING_MM + 1e-9 else centre
+
+
 def center_dist_from_belt_teeth(pitch_mm: float, left_teeth: int, right_teeth: int,
                                  n_belt: int):
     """

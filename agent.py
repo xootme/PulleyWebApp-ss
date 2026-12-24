@@ -340,7 +340,10 @@ def check(query: dict) -> dict:
         raise AgentError(str(e), [f"{e.field}: set it to {e.fix}"]) from None
     out = _dimensions(dict(query, feature_build="1"))
     for option in out.get("fixes") or []:  # fix is fixes[0], so it gets them too
+        # The gateway tells an agent to put an option's set into its params, and the page's field
+        # names (flange1_enabled) are refused there: here set is the API's names too (2026-12-23).
         option["params"] = _fix_params(option["set"])
+        option["set"] = dict(option["params"])
     extra = {}
     for n, pfx in ((1, ""), (2, "p2_")) if query.get("dual") == "true" else ((1, ""),):
         sp = _spline_of(query, pfx)
@@ -362,7 +365,7 @@ def check(query: dict) -> dict:
 
 def files(query: dict, parts: list, formats: list) -> list:
     from app import PULLEY_SPECS, _resolve_key, _spline_of
-    from geometry.pulley_geometry import BELT_FAMILIES, correct_center_distance
+    from geometry.pulley_geometry import BELT_FAMILIES, DEFAULT_CENTRE_MM, settle_centre
     query = _face_width(_belt_centre(_iso_keyway(query)))
     dual = query.get("dual") == "true"
     has_belt = query.get("family", "HTD") in BELT_FAMILIES
@@ -414,9 +417,9 @@ def files(query: dict, parts: list, formats: list) -> list:
     if has_belt:
         if dual:
             spec = PULLEY_SPECS[_resolve_key(family, pitch)]
-            _L, n_belt, _c = correct_center_distance(
+            n_belt, _c, _built = settle_centre(
                 spec["pitch"], int(query.get("teeth", spec["min_teeth"])),
-                int(query.get("p2_teeth", spec["min_teeth"])), float(query.get("center_distance", 100)))
+                int(query.get("p2_teeth", spec["min_teeth"])), float(query.get("center_distance", DEFAULT_CENTRE_MM)))
             belt = dict(query, n_belt=str(n_belt))
         else:
             belt = {"family": family, "pitch": pitch, "belt_height": query.get("belt_height", "10")}

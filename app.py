@@ -544,7 +544,7 @@ from geometry.pulley_geometry import (
     PULLEY_SPECS, PROFILE_KEY_PREFIX, PROFILE_PITCHES,
     getPitchDiameter, getOuterDiameter, getTeethFromOD,
     BELT_FAMILIES,
-    correct_center_distance, center_dist_from_belt_teeth,
+    DEFAULT_CENTRE_MM, correct_center_distance, center_dist_from_belt_teeth, settle_centre,
 )
 from geometry import labels as _labels
 from geometry import set_screw as _ss_mod
@@ -1156,10 +1156,10 @@ def api_belt():
         return jsonify({'n_belt': n_belt, 'center_dist_mm': round(C, 4)})
     else:
         try:
-            center_dist = float(request.args.get('center_distance', 100.0))
+            center_dist = float(request.args.get('center_distance', DEFAULT_CENTRE_MM))
         except (ValueError, TypeError) as e:
             return jsonify({'error': f'Invalid center_distance: {e}'}), 400
-        _L, n_belt, C_corr = correct_center_distance(pitch_mm, teeth1, teeth2, center_dist)
+        n_belt, C_corr, _built = settle_centre(pitch_mm, teeth1, teeth2, center_dist)
         return jsonify({'n_belt': n_belt, 'center_dist_mm': round(C_corr, 4)})
 
 
@@ -2234,8 +2234,8 @@ def _dimensions(args):
     drive = None
     if dual:
         t1, t2 = pulleys[0]['teeth'], pulleys[1]['teeth']
-        C = max(0.0, _safe_float(args.get('center_distance'), 100.0))
-        _L, n_belt, C_corr = correct_center_distance(spec['pitch'], t1, t2, C)
+        C = max(0.0, _safe_float(args.get('center_distance'), DEFAULT_CENTRE_MM))
+        n_belt, C_corr, _built = settle_centre(spec['pitch'], t1, t2, C)
         d = bs.drive(spec['pitch'], t1, t2, C_corr)
         drive = {'belt_teeth': n_belt, 'belt_length': n_belt * spec['pitch'],
                  'centre': C_corr, 'ratio': d.ratio, 'wrap_small_deg': d.wrap_small_deg,
@@ -2662,6 +2662,14 @@ def _build_svg_from_request_p2(args):
     )
 
 
+def _drive_centre(args, pitch_mm, teeth1, teeth2):
+    """(the centre distance a drive's file or picture is built at, its belt's teeth), settled
+    as check settles them (geometry.pulley_geometry.settle_centre)."""
+    n_belt, _centre, built = settle_centre(pitch_mm, teeth1, teeth2,
+                                           float(args.get('center_distance', DEFAULT_CENTRE_MM)))
+    return built, n_belt
+
+
 def _build_png_dual_from_request(args, size_px=480):
     family  = args.get('family', 'HTD')
     pitch   = args.get('pitch', '5M')
@@ -2682,9 +2690,7 @@ def _build_png_dual_from_request(args, size_px=480):
     cl2 = _get_preset_value(spec, 'clearances', args.get('p2_clearance_preset', 'STANDARD'), args.get('p2_clearance_custom', 0.0))
     bl2 = _get_preset_value(spec, 'backlash',   args.get('p2_backlash_preset',  'STANDARD'), args.get('p2_backlash_custom',  0.0))
 
-    import math as _math
-    _default_c = (num_teeth1 + num_teeth2) * spec['pitch'] / (2.0 * _math.pi)
-    center_dist = float(args.get('center_distance', _default_c))
+    center_dist, _n = _drive_centre(args, spec['pitch'], num_teeth1, num_teeth2)
 
     sp1_en, sp1_hub_od, sp1_rim, sp1_w, sp1_ft, sp1_fb, sp1_cnt, sp1_h, sp1_split = \
         _parse_spoke_params(args, '')
@@ -2763,10 +2769,9 @@ def download_belt_svg():
             bl1 = _get_preset_value(spec, 'backlash',   bl1_preset, request.args.get('backlash_custom',     0.0))
             cl2 = _get_preset_value(spec, 'clearances', cl2_preset, request.args.get('p2_clearance_custom', 0.0))
             bl2 = _get_preset_value(spec, 'backlash',   bl2_preset, request.args.get('p2_backlash_custom',  0.0))
-            import math as _math
-            _default_c = (num_teeth1 + num_teeth2) * spec['pitch'] / (2.0 * _math.pi)
-            center_dist = float(request.args.get('center_distance', _default_c))
-            n_belt      = int(request.args.get('n_belt', 0))
+            center_dist, n_belt = _drive_centre(request.args, spec['pitch'], num_teeth1, num_teeth2)
+            if not int(request.args.get('n_belt', 0)):
+                n_belt = 0                       # the drawing names the belt only when asked with it
 
             sp1_en, sp1_hub_od, sp1_rim, sp1_w, sp1_ft, sp1_fb, sp1_cnt, _, _ = \
                 _parse_spoke_params(request.args, '')
@@ -3212,7 +3217,7 @@ def api_preview_stl():
             bl2   = _get_preset_value(spec, 'backlash',
                                       request.args.get('p2_backlash_preset', 'STANDARD'),
                                       request.args.get('p2_backlash_custom', 0.0))
-            center_dist = float(request.args.get('center_distance', 100.0))
+            center_dist, _n = _drive_centre(request.args, spec['pitch'], num_teeth1, num_teeth2)
             clearance_h = max(0.0, float(request.args.get('clearance_height', 0.0)))
             part = 'p1' if spline_part or want == 'belt-motion' else want
             place = {}
@@ -3655,8 +3660,7 @@ def download_belt_step():
         num_teeth1   = max(spec['min_teeth'], int(request.args.get('teeth',    spec['min_teeth'])))
         num_teeth2   = max(spec['min_teeth'], int(request.args.get('p2_teeth', spec['min_teeth'])))
         belt_h       = float(request.args.get('belt_height', 10.0))
-        _default_c   = (num_teeth1 + num_teeth2) * spec['pitch'] / (2.0 * math.pi)
-        center_dist  = float(request.args.get('center_distance', _default_c))
+        center_dist, _n = _drive_centre(request.args, spec['pitch'], num_teeth1, num_teeth2)
 
         try:
             step_bytes = _run_ss_worker(dict(
@@ -3785,8 +3789,7 @@ def download_all_step():
             key   = _resolve_key(kw1['family'], kw1['pitch'])
             spec  = PULLEY_SPECS.get(key, {}) if key else {}
             pitch_mm   = spec.get('pitch', 5.0)
-            _default_c = (kw1['num_teeth'] + kw2['num_teeth']) * pitch_mm / (2.0 * math.pi)
-            center_dist = float(request.args.get('center_distance', _default_c))
+            center_dist, n_belt = _drive_centre(request.args, pitch_mm, kw1['num_teeth'], kw2['num_teeth'])
             raw_belt_h  = max(1.0, float(request.args.get('belt_height', 10.0)))
             belt_kw = dict(
                 family         = kw1['family'],
@@ -3795,7 +3798,7 @@ def download_all_step():
                 num_teeth_right= kw2['num_teeth'],
                 center_dist_mm = center_dist,
                 belt_height_mm = raw_belt_h,
-                n_belt_teeth   = int(request.args.get('n_belt', 0)),
+                n_belt_teeth   = n_belt if int(request.args.get('n_belt', 0)) else 0,
             )
 
         _t1 = kw1['num_teeth']
@@ -3851,8 +3854,7 @@ def download_belt_stl():
         num_teeth1  = max(spec['min_teeth'], int(request.args.get('teeth',    spec['min_teeth'])))
         num_teeth2  = max(spec['min_teeth'], int(request.args.get('p2_teeth', spec['min_teeth'])))
         belt_h      = float(request.args.get('belt_height', 10.0))
-        _default_c  = (num_teeth1 + num_teeth2) * spec['pitch'] / (2.0 * math.pi)
-        center_dist = float(request.args.get('center_distance', _default_c))
+        center_dist, _n = _drive_centre(request.args, spec['pitch'], num_teeth1, num_teeth2)
 
         mesh = _build_belt_mesh(family, pitch, num_teeth1, num_teeth2,
                                 center_dist, belt_h, cx1=0.0)
@@ -3906,8 +3908,7 @@ def download_belt_dxf():
             bl1 = _get_preset_value(spec, 'backlash',   bl1_preset, request.args.get('backlash_custom',     0.0))
             cl2 = _get_preset_value(spec, 'clearances', cl2_preset, request.args.get('p2_clearance_custom', 0.0))
             bl2 = _get_preset_value(spec, 'backlash',   bl2_preset, request.args.get('p2_backlash_custom',  0.0))
-            _default_c = (num_teeth1 + num_teeth2) * spec['pitch'] / (2.0 * math.pi)
-            center_dist = float(request.args.get('center_distance', _default_c))
+            center_dist, _n = _drive_centre(request.args, spec['pitch'], num_teeth1, num_teeth2)
 
             dxf_bytes = generate_belt_dxf_dual(
                 family=family, pitch=pitch,
@@ -3966,8 +3967,7 @@ def download_all_dxf():
                                 request.args.get('p2_backlash_preset',  'STANDARD'),
                                 request.args.get('p2_backlash_custom',  0.0))
 
-        _default_c = (num_teeth1 + num_teeth2) * spec['pitch'] / (2.0 * math.pi)
-        center_dist = float(request.args.get('center_distance', _default_c))
+        center_dist, _n = _drive_centre(request.args, spec['pitch'], num_teeth1, num_teeth2)
 
         sp1_en, sp1_hub_od, sp1_rim, sp1_w, sp1_ft, sp1_fb, sp1_cnt, _, _ = \
             _parse_spoke_params(request.args, '')
@@ -4921,15 +4921,15 @@ def _belt_step_kw(args, kw1, kw2):
     """The worker's belt keywords for a drive (both pulleys' keywords from _step_kw_of)."""
     key = _resolve_key(kw1['family'], kw1['pitch'])
     pitch_mm = (PULLEY_SPECS.get(key, {}) if key else {}).get('pitch', 5.0)
-    default_c = (kw1['num_teeth'] + kw2['num_teeth']) * pitch_mm / (2.0 * math.pi)
+    centre, n_belt = _drive_centre(args, pitch_mm, kw1['num_teeth'], kw2['num_teeth'])
     return dict(
         family         = kw1['family'],
         pitch          = kw1['pitch'],
         num_teeth_left = kw1['num_teeth'],
         num_teeth_right= kw2['num_teeth'],
-        center_dist_mm = float(args.get('center_distance', default_c)),
+        center_dist_mm = centre,
         belt_height_mm = max(1.0, float(args.get('belt_height', 10.0))),
-        n_belt_teeth   = int(args.get('n_belt', 0)),
+        n_belt_teeth   = n_belt if int(args.get('n_belt', 0)) else 0,
     )
 
 

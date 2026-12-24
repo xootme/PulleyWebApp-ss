@@ -149,7 +149,7 @@ def manifest(args, only=None) -> dict:
     if dual:
         key = A._resolve_key(family, pitch)
         pitch_mm = A.PULLEY_SPECS.get(key, {}).get("pitch", 5.0)
-        cdist = float(args.get("center_distance", (teeth[1] + teeth[2]) * pitch_mm / (2 * math.pi)))
+        cdist, _n = A._drive_centre(args, pitch_mm, teeth[1], teeth[2])       # as check settles it
         x[2] = cdist
         if belt:
             try:

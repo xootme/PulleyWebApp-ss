@@ -81,14 +81,16 @@ def test_one_pulley_is_one_part_at_the_origin(client):
 
 
 def test_a_drive_places_pulley_2_and_the_belt_as_the_merged_step_did(client):
-    from geometry.pulley_geometry import build_two_pulley_belt
+    from geometry.pulley_geometry import build_two_pulley_belt, correct_center_distance
     m = asm.manifest({**BASE, **DRIVE})
+    centre = correct_center_distance(5.0, 30, 40, 120.0)[2]     # 120 asked for, settled to a whole belt (2026-12-23)
+    assert abs(centre - 120.0) > 0.1
     assert m['name'] == 'HTD-5M-30T-40T'
     assert [p['name'] for p in m['parts']] == ['HTD-5M-30T', 'HTD-5M-40T-P2', 'HTD-5M-belt']
-    _, _, phi_l, phi_r = build_two_pulley_belt('HTD', '5M', 30, 40, 120.0, x_offset=0.0)
+    _, _, phi_l, phi_r = build_two_pulley_belt('HTD', '5M', 30, 40, centre, x_offset=0.0)
     p1, p2 = _part(m, 'HTD-5M-30T')['placement'], _part(m, 'HTD-5M-40T-P2')['placement']
     assert p1 == {'origin': [0.0, 0.0, 0.0], 'rotate_z_deg': pytest.approx(-math.degrees(phi_l))}
-    assert p2['origin'] == [120.0, 0.0, 0.0] and p2['rotate_z_deg'] == pytest.approx(-math.degrees(phi_r))
+    assert p2['origin'] == [pytest.approx(centre), 0.0, 0.0] and p2['rotate_z_deg'] == pytest.approx(-math.degrees(phi_r))
     assert _part(m, 'HTD-5M-belt')['make'] == {'kind': 'belt'}
 
 

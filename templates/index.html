@@ -1116,7 +1116,7 @@
 // page once said idle while its start-up tables loaded (night of 2026-10-22).
 let pageBusy = 1;
 let _lastWork = 0;
-const _owed = new Set();
+const _owed = new Map();             // the timers still owed, each with its work (settlePending runs it now)
 const _out = new Map();              // the fetches still out, by path, for pageWaits()
 {
   const _fetch = window.fetch.bind(window);
@@ -1130,7 +1130,7 @@ const _out = new Map();              // the fetches still out, by path, for page
 }
 function later(f, ms) {
   const id = setTimeout(() => { _owed.delete(id); _lastWork = performance.now(); f(); }, ms);
-  _owed.add(id);
+  _owed.set(id, f);
   return id;
 }
 function cancelLater(id) { clearTimeout(id); _owed.delete(id); }
@@ -1194,6 +1194,18 @@ function heldFix(fn) {
     fixDepth++;
     try { return await fn.apply(this, args); } finally { fixDepth--; _settled(); }
   };
+}
+// A download asks for the settled design: a typed belt, tooth count, OD or ratio waits 1 to 3 s
+// for its fix, and a file asked for before that carried the old centre distance (2026-12-23).
+// The waiting fixes run now, in the order they would have (the belt's last).
+async function settlePending() {
+  for (const t of [teethTimer1, teethTimer2, odTimer1, odTimer2, ratioSnapTimer, beltCorrectionTimer]) {
+    const fix = _owed.get(t);
+    if (!fix) continue;
+    cancelLater(t);
+    try { await fix(); } catch (e) { /* no answer: as when its time comes; the server settles the centre */ }
+    for (let i = 0; i < 100 && fixDepth > 0; i++) await new Promise(r => setTimeout(r, 50));
+  }
 }
 let _lastValidBeltTeeth = null;   // last belt_teeth value that returned a valid center dist
 let teethTimer1  = null;
@@ -3245,6 +3257,7 @@ function _dlZipName() {
 // adapter; the zip is built by the job queue (/api/download/bundle).
 async function openDownloadWindow() {
   closeDlMenus();
+  await settlePending();
   const threeD   = document.getElementById('feature_build').checked;
   const tokensOn = await _cctTokensOn();
   if (tokensOn) await cctTokens.loadOffer();       // the prices (read once; no number without it)

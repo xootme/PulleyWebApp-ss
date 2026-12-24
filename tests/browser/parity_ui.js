@@ -210,6 +210,32 @@ async function main() {
   check('re-ticked: the centre distance is kept', Math.abs(c1 - c0) < 0.01, { before: c0, after: c1 });
   check('re-ticked: left panel says "Pulley 1"', (await text('panel1-title')) === 'Pulley 1');
 
+  // ── 4b. a download asked for right after typing is of the settled drive (2026-12-23) ──
+  // A typed centre or belt waits 3 s for its fix; opening the Download window runs it now.
+  const typed = (elId, v) => js(`(() => { const e = document.getElementById('${elId}'); e.value = '${v}';
+    e.dispatchEvent(new Event('input', { bubbles: true })); return new Promise(r => setTimeout(r, 200)); })()`);
+  const asked = async () => {
+    const t = Date.now();
+    await js('openDownloadWindow()');
+    const p = await js(`(() => { const p = _dlFiles('belt', 'dxf')[0].params; return { c: p.center_distance, n: String(p.n_belt), d: JSON.parse(p.design).center_distance }; })()`);
+    p.ms = Date.now() - t;
+    await waitFor(`!!document.querySelector('.cct-dl')`);
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+    return p;
+  };
+  const beltOf = q => js(`fetch('/api/belt?family=' + document.getElementById('family').value + '&pitch=' + document.getElementById('pitch').value
+    + '&teeth1=' + document.getElementById('teeth').value + '&teeth2=' + document.getElementById('p2_teeth').value + '&${q}').then(r => r.json())`);
+  await typed('center_distance', '137');
+  const byCentre = await asked(), wantC = await beltOf('mode=from_center&center_distance=137');
+  check('typed centre: the download asks for the settled one, at once',
+        byCentre.c === wantC.center_dist_mm.toFixed(2) && byCentre.d === byCentre.c && byCentre.n === String(wantC.n_belt) && byCentre.ms < 2500, { byCentre, wantC });
+  await settled('the typed centre');
+  await typed('belt_teeth', String(wantC.n_belt + 9));
+  const byBelt = await asked(), wantB = await beltOf(`mode=from_teeth&n_belt=${wantC.n_belt + 9}`);
+  check('typed belt teeth: the download asks for that belt at its own centre, at once',
+        byBelt.c === wantB.center_dist_mm.toFixed(2) && byBelt.n === String(wantB.n_belt) && byBelt.ms < 2500, { byBelt, wantB });
+  await settled('the typed belt');
+
   // ── 5. the drive bar: units · Import · this app's help · ⓘ (rows 9–13) ────
   const right = () => js(`[...document.querySelector('.drive-bar-right').children]
     .filter(e => e.offsetParent !== null).map(e => e.id || e.className.split(' ')[0]).join()`);
