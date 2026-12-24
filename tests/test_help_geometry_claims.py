@@ -8,6 +8,7 @@ the app's own STLs; these tests keep them true. Each builds an STL through
 the app and measures it.
 """
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -117,3 +118,11 @@ def test_nub_pin_is_its_socket_less_the_allowance(client):
     face_z = float(pul.bounds[1][2])                        # that file is re-centred
     sockets = _solid(pul, [0, 0, 1], [0, 0, face_z - 1.0], lambda p: (p[0], p[1]))
     assert not sockets.contains(Point(12.87, 0))            # a socket where a pin goes
+
+
+def test_the_help_gives_no_end_to_a_free_download():
+    """A design paid for is downloaded again for free for good: the setting is 'forever' since
+    2026-12-17 (the owner's "help forever yes", 2026-12-24)."""
+    text = ' '.join((Path(__file__).parent.parent / 'static' / 'Download_help.html').read_text(encoding='utf-8').split())
+    assert 'downloading the same design again is free.' in text
+    assert '24 hours' not in text
