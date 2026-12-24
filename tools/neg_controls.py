@@ -424,6 +424,8 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         {"catcher": 'tests/test_screw_nan.py::test_refused_with_the_default'}),
     'screw: ordinary numbers are clamped': ('geometry/set_screw.py', "return min(limits[1], max(limits[0], value))", "return value",
         {"catcher": 'tests/test_screw_nan.py::test_ordinary_numbers_are_held_to_their_limits'}),
+    'count: inf in a feature that is off': ('app.py', "    return int(number) if math.isfinite(number) else default", "    return int(number)",
+        {"catcher": 'tests/test_screw_nan.py::test_a_count_left_in_a_feature_that_is_off_changes_nothing'}),
     # a spoked pulley is joined as outlines (the owner's "triangles yes", 2026-12-24)
     'spokes: full height is one outline': ('exporters/step_exporter.py', "    if web_h >= height - 1e-9:\n", "    if False:\n",
         {"catcher": 'tests/test_spoked_body.py::test_full_height_spokes_join_no_solids'}),

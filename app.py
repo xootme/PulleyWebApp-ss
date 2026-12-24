@@ -3158,7 +3158,14 @@ def _spoke_fit(args, prefix=''):
         max(0.0, float(args.get(f'{prefix}spokes_width', 4.0))),
         max(0.0, float(args.get(f'{prefix}spokes_fillet_tip', 1.0))),
         max(0.0, float(args.get(f'{prefix}spokes_fillet_base', 1.5))),
-        max(0, int(float(args.get(f'{prefix}spokes_count', 4)))))
+        max(0, _count(args.get(f'{prefix}spokes_count'), 4)))
+
+
+def _count(value, default):
+    """A count as a whole number: `default` for a blank, nan or inf left in the field of a feature that
+    is off (geometry/labels.py refuses one that is on; int(inf) was a 500 in the page's own check)."""
+    number = _safe_float(value, default)
+    return int(number) if math.isfinite(number) else default
 
 
 def _parse_spoke_params(args, prefix=''):
@@ -3176,7 +3183,7 @@ def _parse_spoke_params(args, prefix=''):
     width      = max(0.0, float(args.get(f'{prefix}spokes_width',      4.0)))
     fillet_tip = max(0.0, float(args.get(f'{prefix}spokes_fillet_tip', 1.0)))
     fillet_base= max(0.0, float(args.get(f'{prefix}spokes_fillet_base',1.5)))
-    count      = max(0,   int(float(args.get(f'{prefix}spokes_count',   4))))
+    count      = max(0,   _count(args.get(f'{prefix}spokes_count'), 4))
     height     = max(0.0, float(args.get(f'{prefix}spokes_height',     0.0) or 0.0))
     split      = args.get(f'{prefix}spokes_split', '0') == '1'
     if enabled:
@@ -4236,7 +4243,7 @@ def _parse_flange_params(args, prefix=''):
         bend_radius_mm    = max(0.0,  _safe_float(args.get(f'{prefix}flange_bend_radius'),  0.0)),
         # Nub/socket params (3D-print top-separate only)
         nubs_enabled      = args.get(f'{prefix}flange_nubs_enabled', '0') == '1',
-        nub_count         = max(1, int(_safe_float(args.get(f'{prefix}flange_nub_count'),     4))),
+        nub_count         = max(1, _count(args.get(f'{prefix}flange_nub_count'), 4)),
         nub_dia_mm        = max(1.0, _safe_float(args.get(f'{prefix}flange_nub_dia'),         3.0)),
         nub_height_mm     = max(0.5, _safe_float(args.get(f'{prefix}flange_nub_height'),      2.0)),
         nub_allowance_mm  = max(0.0, _safe_float(args.get(f'{prefix}flange_nub_allowance'),   0.2)),
