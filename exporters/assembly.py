@@ -76,12 +76,17 @@ def extrude_step(spec: dict, ss_bin: str | None = None) -> bytes:
     return asm.extrude_step(spec, ss_bin or ss_binary())
 
 
-def assemble_step(m: dict, make_step, ss_bin: str | None = None) -> bytes:
+def assemble_step(m: dict, make_step, ss_bin: str | None = None, left=None) -> bytes:
     """The manifest as one assembly STEP (cct_common.assembly_step). make_step(make)
     -> bytes builds each "make" part (the worker's pulley and belt STEPs); a lone
-    one is the whole file, its make carrying its colour."""
-    return asm.assemble_step(m, lambda mk, c: make_step(dict(mk, color=c) if c else mk),
-                             ss_bin or ss_binary())
+    one is the whole file, its make carrying its colour. left() -> the seconds the file
+    still has: the parts are made here and small_step assemble gets what they left."""
+    exe = ss_bin or ss_binary()
+    if left is None or asm.single_make(m):
+        return asm.assemble_step(m, lambda mk, c: make_step(dict(mk, color=c) if c else mk), exe)
+    made = [make_step(p["make"]) if "make" in p else None for p in m["parts"]]
+    ready = iter([b for b in made if b is not None])
+    return asm.assemble_step(m, lambda mk, c: next(ready), exe, timeout=left())
 
 
 # ── the manifest ─────────────────────────────────────────────────────────────

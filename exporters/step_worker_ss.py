@@ -1,9 +1,15 @@
 """
 step_worker_ss.py
-Subprocess worker that generates STEP using the small_step Rust binary.
+Generates STEP using the small_step Rust binary.
 
-Usage:
-    python step_worker_ss.py -  < params.json     (or the JSON as the one argument)
+    run(params, ss_bin, timeout=110) -> STEP bytes          (app._run_ss_worker)
+    python step_worker_ss.py -  < params.json               (by hand; or the JSON as the one argument)
+
+The app calls run() in its own process (2026-12-23, the owner's "review go"): a new Python for
+each file spent 1 to 2 s loading trimesh and ezdxf, for the same bytes. small_step itself is still
+a process of its own, so a crash in it is an error here, not the web worker's end. What the
+separate Python also gave is kept: one time limit over the whole file (_left), a refusal as a
+RuntimeError with small_step's own words, and nothing shared between two builds at once.
 
 Accepts the same JSON parameter format as step_worker.py.
 export_type controls the operation:
@@ -36,7 +42,7 @@ export_type controls the operation:
     origin, then small_step assemble names and places them (exporters/assembly.py).
     Required params: manifest, kw ({"1": kw1, "2": kw2}), belt_kw (with a belt).
 
-Writes STEP bytes to stdout; errors to stderr.
+By hand, STEP bytes go to stdout and errors to stderr.
 
 Requires env var SMALL_STEP_BIN pointing to the small_step binary.
 Features not yet supported by small_step (screw holes, captured nut) are
@@ -44,10 +50,13 @@ silently skipped — geometry still valid, just without those features.
 """
 import sys
 import json
+import logging
 import os
 import subprocess
 import tempfile
 import re
+import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -198,12 +207,38 @@ def top_3d_flange_hole_r(bore_mm, hub_od_mm, spokes_on, spoke_hub_od_mm, rim_dep
     return r_inner
 
 
+class Failed(RuntimeError):
+    """small_step refused a design: its own words, which the user sees."""
+
+
+class Broken(Failed):
+    """small_step is missing, too old, or died without a word: ours to fix, not the design's fault."""
+
+
+TIMEOUT_S = 110               # one file, every small_step run in it (Cloudflare gives up at about 100 s)
+_building = threading.local()  # .until: when this thread's file must be done
+
+
+def _left() -> float:
+    """Seconds this file still has. Raises TimeoutExpired when there are none."""
+    until = getattr(_building, 'until', None)
+    if until is None:
+        return TIMEOUT_S
+    left = until - time.monotonic()
+    if left <= 0:
+        raise subprocess.TimeoutExpired('small_step', _building.timeout)
+    return left
+
+
 def _run_cmd(cmd) -> bytes:
-    """Run cmd, return stdout bytes.  On failure write stderr and exit(1)."""
-    result = subprocess.run(cmd, capture_output=True, check=False)
+    """Run cmd, return stdout bytes. Raises Failed with its stderr; TimeoutExpired (the
+    process killed) when the file's time is up."""
+    result = subprocess.run(cmd, capture_output=True, check=False, timeout=_left())
     if result.returncode != 0:
-        sys.stderr.write(result.stderr.decode(errors='replace'))
-        sys.exit(1)
+        said = result.stderr.decode(errors='replace')
+        if not said.strip():
+            raise Broken(f'small_step stopped without a word (exit {result.returncode})')
+        raise Failed(said)
     return result.stdout
 
 
@@ -355,8 +390,8 @@ def _merge_steps(step_parts: list, label: str = 'assembly') -> bytes:
 
 
 class Refused(ValueError):
-    """A design STEP can't be made of, with the reason the user sees: main()
-    prints only the message, which the app returns as the download's error."""
+    """A design STEP can't be made of, with the reason the user sees: the app
+    returns only the message, as the download's error."""
 
 
 def _build_pulley_cmd(params, ss_bin, dxf_tmp):
@@ -426,10 +461,8 @@ def _build_pulley_cmd(params, ss_bin, dxf_tmp):
                 if r_nub_centre > 0:
                     max_safe = max(1, int(_math.pi * r_nub_centre / (nub_dia_mm / 2.0)))
                     if nub_count > max_safe:
-                        sys.stderr.write(
-                            f'warning: nub_count {nub_count} clamped to {max_safe}'
-                            f' (nubs overlap at r={r_nub_centre:.1f} mm)\n'
-                        )
+                        logging.getLogger(__name__).info(
+                            'nub_count %s clamped to %s (nubs overlap at r=%.1f mm)', nub_count, max_safe, r_nub_centre)
                         nub_count = max_safe
                 cmd += ['--nubs',
                         str(nub_count), str(nub_dia_mm),
@@ -662,7 +695,7 @@ def _generate_belt_bytes(belt_params, ss_bin) -> bytes:
             pass
 
 
-def _export_flange(params, ss_bin):
+def _generate_flange_bytes(params, ss_bin) -> bytes:
     """Handle export_type='flange': calls small_step flange-3d or flange-metal."""
     from geometry.flange_geometry import (
         flange_inner_r_3dprint, flange_inner_r_3dprint_bottom,
@@ -718,7 +751,7 @@ def _export_flange(params, ss_bin):
                str(r_inner), str(R_OD), str(rim_radius_mm),
                str(flange_angle_deg), str(plate_height_mm), str(_bend), side_str]
 
-    sys.stdout.buffer.write(_run_cmd(cmd))
+    return _run_cmd(cmd)
 
 
 def _generate_assembly_bytes(params, ss_bin):
@@ -742,38 +775,51 @@ def _generate_assembly_bytes(params, ss_bin):
             return _generate_belt_bytes(dict(belt_kw), ss_bin)
         raise RuntimeError(f'no STEP for part {spec}')
 
-    return assemble_step(params['manifest'], make, ss_bin)
+    return assemble_step(params['manifest'], make, ss_bin, left=_left)
 
 
-def run(params: dict, ss_bin: str) -> bytes:
-    """Generate STEP bytes in-process (used by the PyInstaller frozen build).
+def find_binary(ss_bin: str = '') -> str:
+    """ss_bin if it's there, else the build the repo carries or a local one. Raises Failed."""
+    if ss_bin and os.path.isfile(ss_bin):
+        return ss_bin
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    exe = 'small_step.exe' if os.name == 'nt' else 'small_step'
+    candidates = [
+        # Pre-compiled Linux binary committed to the repo
+        os.path.join(root, 'bin', 'small_step_linux'),
+        # Local dev: built from source in the small_step submodule/sibling dir
+        os.path.join(root, 'small_step', 'target', 'release', exe),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    raise Broken('small_step binary not found. Set SMALL_STEP_BIN, or rebuild \n'
+                 'bin/small_step_linux per small_step/RELEASE.md (static build).\n'
+                 f'Looked at: {candidates}\n')
 
-    Same logic as main() but accepts params directly and returns bytes instead
-    of writing to stdout.  Raises RuntimeError on failure.
-    """
+
+def run(params: dict, ss_bin: str, timeout: float = TIMEOUT_S) -> bytes:
+    """One STEP file's bytes, within `timeout` seconds. Raises Failed or Refused with the words
+    for the user, Broken when small_step itself is at fault, or subprocess.TimeoutExpired. Safe for two threads at once."""
     params = dict(params)   # don't mutate caller's dict
+    before = getattr(_building, 'until', None), getattr(_building, 'timeout', None)
+    _building.until, _building.timeout = time.monotonic() + timeout, timeout
+    try:
+        ss_bin = find_binary(ss_bin)
+        try:
+            _check_binary_version(ss_bin)
+        except RuntimeError as e:
+            raise Broken(f'small_step version error: {e}\n') from e
+        return _build(params, ss_bin)
+    finally:
+        _building.until, _building.timeout = before
+
+
+def _build(params: dict, ss_bin: str) -> bytes:
     export_type = params.pop('export_type', 'pulley')
 
     if export_type == 'flange':
-        import io as _io2
-        buf = _io2.BytesIO()
-        old_buf = sys.stdout
-        sys.stdout = type(sys.stdout)(buf)  # won't work cleanly — call helper
-        # _export_flange writes to sys.stdout.buffer; capture via monkey-patch
-        class _CaptureBuf:
-            def __init__(self): self.data = b''
-            def write(self, b): self.data += b
-            def flush(self): pass
-        cap = _CaptureBuf()
-        class _FakeStdout:
-            buffer = cap
-        old_stdout = sys.stdout
-        sys.stdout = _FakeStdout()
-        try:
-            _export_flange(params, ss_bin)
-        finally:
-            sys.stdout = old_stdout
-        return cap.data
+        return _generate_flange_bytes(params, ss_bin)
 
     if export_type == 'belt':
         return _generate_belt_bytes(params, ss_bin)
@@ -839,114 +885,12 @@ def main():
     # 32,767-character command line (WinError 206), and Linux's 128 KB per argument.
     arg = sys.argv[1] if len(sys.argv) > 1 else '-'
     params = json.loads(sys.stdin.read() if arg == '-' else arg)
-
-    ss_bin = os.environ.get('SMALL_STEP_BIN', '')
-    if not ss_bin or not os.path.isfile(ss_bin):
-        _app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        _exe = 'small_step.exe' if os.name == 'nt' else 'small_step'
-        _candidates = [
-            # Pre-compiled Linux binary committed to the repo (Render path)
-            os.path.join(_app_root, 'bin', 'small_step_linux'),
-            # Local dev: built from source in the small_step submodule/sibling dir
-            os.path.join(_app_root, 'small_step', 'target', 'release', _exe),
-        ]
-        for _c in _candidates:
-            if os.path.isfile(_c):
-                ss_bin = _c
-                break
-        if not ss_bin:
-            sys.stderr.write(
-                f'small_step binary not found. Set SMALL_STEP_BIN, or rebuild \n'
-                f'bin/small_step_linux per small_step/RELEASE.md (static build).\n'
-                f'Looked at: {_candidates}\n'
-            )
-            sys.exit(1)
-
     try:
-        _check_binary_version(ss_bin)
-    except RuntimeError as e:
-        sys.stderr.write(f'small_step version error: {e}\n')
-        sys.exit(1)
-
-    export_type = params.pop('export_type', 'pulley')
-
-    if export_type == 'flange':
-        _export_flange(params, ss_bin)
-        return
-
-    if export_type == 'belt':
-        sys.stdout.buffer.write(_generate_belt_bytes(params, ss_bin))
-        return
-
-    if export_type == 'assembly':
-        sys.stdout.buffer.write(_generate_assembly_bytes(params, ss_bin))
-        return
-
-    if export_type == 'all':
-        kw2      = params.pop('kw2', None)
-        belt_kw  = params.pop('belt_kw', None)
-        family   = params.get('family', 'HTD')
-        pitch    = params.get('pitch', '5M')
-        nt1      = int(params.get('num_teeth', 0))
-        prefix1  = f'{family}-{pitch}-{nt1}T'
-
-        # Compute tooth-phase offsets so pulley grooves mesh with belt teeth.
-        # build_two_pulley_belt returns phi in compass-CW radians (same convention
-        # as _rot2d / SVG / STL exporters). x_offset=0 matches the belt DXF origin
-        # (left pulley centre at 0,0).
-        phi_left = phi_right = 0.0
-        if belt_kw:
-            from geometry.pulley_geometry import build_two_pulley_belt, BELT_FAMILIES
-            if family in BELT_FAMILIES:
-                num_t1 = int(belt_kw.get('num_teeth_left',  params.get('num_teeth', 20)))
-                num_t2 = int(belt_kw.get('num_teeth_right', kw2.get('num_teeth', num_t1) if kw2 else num_t1))
-                cdist  = float(belt_kw.get('center_dist_mm', 0.0))
-                try:
-                    _, _, phi_left, phi_right = build_two_pulley_belt(
-                        family, pitch, num_t1, num_t2, cdist, x_offset=0.0
-                    )
-                except Exception:
-                    phi_left = phi_right = 0.0
-
-        p1_bytes = _generate_pulley_bytes(params, ss_bin)
-        p1_bytes = _rotate_step_z(p1_bytes, phi_left)
-        suffix1  = ' 1' if kw2 else ''
-        p1_bytes = _rename_step_products(p1_bytes, suffix1, prefix1)
-        parts    = [p1_bytes]
-
-        if kw2:
-            fam2    = kw2.get('family', family)
-            pit2    = kw2.get('pitch', pitch)
-            nt2     = int(kw2.get('num_teeth', 0))
-            prefix2 = f'{fam2}-{pit2}-{nt2}T'
-            p2_bytes = _generate_pulley_bytes(kw2, ss_bin)
-            p2_bytes = _rotate_step_z(p2_bytes, phi_right)
-            cdist = float(belt_kw.get('center_dist_mm', 0.0)) if belt_kw else 0.0
-            if cdist:
-                p2_bytes = _translate_step_x(p2_bytes, cdist)
-            p2_bytes = _rename_step_products(p2_bytes, ' 2', prefix2)
-            parts.append(p2_bytes)
-
-        if belt_kw:
-            n_belt = int(belt_kw.get('n_belt_teeth', 0))
-            belt_prefix = f'{family}-{pitch}-{n_belt}T' if n_belt else f'{family}-{pitch}'
-            parts.append(_rename_step_products(_generate_belt_bytes(belt_kw, ss_bin), prefix=belt_prefix))
-
-        label = f'{family}-{pitch}-assembly'
-        sys.stdout.buffer.write(_merge_steps(parts, label))
-        return
-
-    # Default: 'pulley'
-    sys.stdout.buffer.write(_generate_pulley_bytes(params, ss_bin))
-
-
-def _main():
-    try:
-        main()
-    except Refused as e:
+        sys.stdout.buffer.write(run(params, os.environ.get('SMALL_STEP_BIN', '')))
+    except (Failed, Refused) as e:
         sys.stderr.write(f'{e}\n')
-        sys.exit(2)
+        sys.exit(2 if isinstance(e, Refused) else 1)
 
 
 if __name__ == '__main__':
-    _main()
+    main()

@@ -2,6 +2,8 @@
 app.py — Timing Pulley Generator web app (Flask)
 Serves the pulley generator UI and returns SVG downloads.
 """
+import time
+_STARTED = [time.time()]        # app.py reached; then before the accounts and once loaded (_say_start)
 import hashlib
 import functools
 import math
@@ -25,7 +27,6 @@ from cct_common.github_api import request as _github_api
 from cct_common.resend_email import send as _cc_send_email
 from cct_common.addin_mirror import mirror_to_addins as _cc_mirror_to_addins
 import subprocess
-import time
 import threading
 try:
     import fcntl
@@ -216,47 +217,71 @@ def _has_spline(obj) -> bool:
     return False
 
 
+# What a user is told when a STEP fails in a way nobody foresaw, or takes too long (the owner's "error
+# text yes", 2026-12-24). It says the problem is recorded, so every route that shows it writes a
+# Download failures row. small_step's own refusals are its words always.
+STEP_FAULT = "Something went wrong while making this STEP file. We've recorded the problem."
+_step_fault = threading.local()       # .said, .trace: this thread's last unforeseen STEP failure
+
+
+class StepFault(RuntimeError):
+    """A STEP that failed unforeseen: its text is STEP_FAULT, the log and the row have the cause."""
+
+
+class StepTimeout(subprocess.TimeoutExpired):
+    """A STEP past its time limit, with the same text."""
+    def __str__(self):
+        return STEP_FAULT
+
+
+def _with_step_trace(error: str) -> str:
+    """A failure row's error with the traceback behind it, when it is this thread's STEP failure."""
+    said, trace = getattr(_step_fault, 'said', None), getattr(_step_fault, 'trace', '')
+    if not said or said not in (error or ''):
+        return error
+    _step_fault.said = None
+    if len(trace) > 1200:                # a row keeps 2,000 characters: the end says where it broke
+        trace = 'Traceback (most recent call last):\n  ...\n' + trace[-1200:]
+    return f'{error[:700]}\n\n{trace}'
+
+
+def _step_error(prefix: str, e: Exception):
+    """The 400 for a failed STEP: small_step's words after the route's prefix, or STEP_FAULT alone."""
+    return _api_error(str(e) if isinstance(e, (StepFault, StepTimeout)) else f'{prefix}: {e}')
+
+
+def _is_refusal(e: Exception) -> bool:
+    """small_step (or the check before it) said why this design can't be built, in words for the user."""
+    from cct_common.assembly_step import ExtrudeError
+    from exporters import step_worker_ss as _ss
+    if isinstance(e, ExtrudeError):      # assemble's: its stderr, or our own words when it never said anything
+        return e.__context__ is None and not re.search(r'^this small_step \(|: exit -?\d+$', str(e))
+    return isinstance(e, (_ss.Failed, _ss.Refused)) and not isinstance(e, _ss.Broken)
+
+
 def _run_ss_worker(worker_kw: dict, *, timeout: int = 110) -> bytes:
-    """Run the small_step worker; return STEP bytes.
+    """One STEP file's bytes from small_step (exporters/step_worker_ss.run), made in this process.
 
-    In a PyInstaller frozen build sys.executable is the launcher EXE, not a
-    Python interpreter, so spawning a subprocess would just re-launch the app.
-    Instead, when frozen we call step_worker_ss.run() directly in-process.
-
-    Raises RuntimeError on failure so callers can return 400.
-    """
+    Raises RuntimeError with small_step's words when it refuses the design by name (callers return
+    400), StepFault for anything unforeseen and StepTimeout past `timeout` seconds, both with
+    STEP_FAULT as their text."""
     if os.environ.get('PULLEY_STEP_BACKEND', '').strip().lower() == 'cadquery':
         return _run_cadquery_worker(worker_kw, timeout=timeout)
-    # A splined or hex bore used to be refused here: small_step built a bore
-    # only from a circle. It now accepts a closed LINE/ARC loop on the BORE
-    # layer and carries it through the body, the hub and the flanges
-    # (small_step 0.5.0, report sections 1 and 2), so the job goes through.
-    # What it still cannot do it refuses BY NAME, and that message reaches
-    # the user as the 400 instead of this blanket one.
-    if getattr(sys, 'frozen', False):
-        from exporters.step_worker_ss import run as _ss_run
-        try:
-            return _ss_run(worker_kw, _SS_BIN)
-        except Exception as _e:
-            raise RuntimeError(str(_e)) from _e
-
-    root      = os.path.dirname(os.path.abspath(__file__))
-    venv_win  = os.path.join(root, '.venv314', 'Scripts', 'python.exe')
-    python    = venv_win if os.path.isfile(venv_win) else sys.executable
-    worker_ss = os.path.join(root, 'exporters', 'step_worker_ss.py')
-    env       = dict(os.environ, SMALL_STEP_BIN=_SS_BIN)
-    result    = subprocess.run(
-        [python, worker_ss, '-'], input=json.dumps(worker_kw).encode('utf-8'),
-        capture_output=True, cwd=root, timeout=timeout, env=env,
-    )
-    if result.returncode != 0:
-        import logging as _log
-        _log.getLogger(__name__).error(
-            'small_step worker failed (rc=%d): %s',
-            result.returncode, result.stderr.decode(errors='replace'),
-        )
-        raise RuntimeError(result.stderr.decode(errors='replace'))
-    return result.stdout
+    from exporters import step_worker_ss as _ss
+    _step_fault.said = None
+    try:
+        # through JSON, as the settings always reached it: plain lists and strings, a copy of its own
+        return _ss.run(json.loads(json.dumps(worker_kw)), _SS_BIN, timeout=timeout)
+    except Exception as e:
+        if _is_refusal(e):
+            app.logger.error('small_step refused the design: %s', e)
+            raise RuntimeError(str(e)) from e
+        import traceback
+        app.logger.exception('STEP job failed')
+        _step_fault.said, _step_fault.trace = STEP_FAULT, traceback.format_exc()
+        if isinstance(e, subprocess.TimeoutExpired) or isinstance(e.__context__, subprocess.TimeoutExpired):
+            raise StepTimeout('small_step', timeout) from e
+        raise StepFault(STEP_FAULT) from e
 
 
 def _run_cadquery_worker(worker_kw: dict, *, timeout: int = 110) -> bytes:
@@ -989,6 +1014,23 @@ def api_onshape_import():
     from datetime import datetime, timezone as _tz
     from urllib.parse import parse_qs as _pqs
 
+    began, args, ak, sk = time.monotonic(), None, '', ''
+
+    def failed(error, status):
+        """The answer, with a Download failures row as every /download/ route writes. The row has the
+        design only: the request also carries the user's Onshape keys and document."""
+        if _failure_store is not None and args is not None and not is_testing():
+            kept = error
+            for secret in (ak, sk):
+                kept = kept.replace(secret, '[key]') if secret else kept
+            try:
+                _failure_store.add(source='server', app='pulleys', app_version=APP_VERSION, route='/api/onshape/import',
+                                   part=str(args.get('pulley') or ''), fmt='step', status=status, error=kept, params=args,
+                                   duration_ms=int((time.monotonic() - began) * 1000), browser=request_browser())
+            except Exception:
+                app.logger.exception('could not record a failed Onshape import')
+        return jsonify({'ok': False, 'error': error}), status
+
     try:
         body       = request.get_json(force=True)
         doc_id     = body['documentId'].strip()
@@ -1079,14 +1121,12 @@ def api_onshape_import():
             tid = resp.json().get('id', '')
             return jsonify({'ok': True, 'translationId': tid, 'filename': fname})
         else:
-            return jsonify({'ok': False,
-                            'error': f'OnShape {resp.status_code}: {resp.text[:300]}'}), 400
+            return failed(f'OnShape {resp.status_code}: {resp.text[:300]}', 400)
 
     except KeyError as e:
-        return jsonify({'ok': False, 'error': f'Missing field: {e}'}), 400
+        return failed(f'Missing field: {e}', 400)
     except Exception as e:
-        import traceback
-        return jsonify({'ok': False, 'error': str(e)}), 500
+        return failed(str(e), 500)
 
 
 @app.route('/help/<path:filename>')
@@ -3619,7 +3659,7 @@ def download_step():
         try:
             step_bytes = _run_ss_worker(dict(kw, export_type='pulley', color=_step_color(pfx)))
         except RuntimeError as _e:
-            return _api_error(f'STEP error: {_e}')
+            return _step_error('STEP error', _e)
 
         step_bytes = _rename_step_product(step_bytes, fname[:-5])
         step_bytes = _embed_step(step_bytes, request.args)
@@ -3634,7 +3674,7 @@ def download_step():
     except Exception as e:
         import logging as _log, traceback as _tb
         _log.getLogger(__name__).error('STEP generation failed: %s\n%s', e, _tb.format_exc())
-        return _api_error(f'Error generating STEP: {e}')
+        return _step_error('Error generating STEP', e)
 
 
 @app.route('/download/belt-step')
@@ -3671,7 +3711,7 @@ def download_belt_step():
                 belt_height_mm=belt_h,
             ))
         except RuntimeError as _e:
-            return _api_error(f'Belt STEP error: {_e}')
+            return _step_error('Belt STEP error', _e)
         filename = f'{family}-{pitch}-{num_teeth1}T-{num_teeth2}T-belt.step'
         step_bytes = _embed_step(step_bytes, request.args)
         if _mirror_to_addins(step_bytes, filename):
@@ -3713,7 +3753,7 @@ def download_assembly_step():
             step_bytes = _run_ss_worker(dict(export_type='assembly', manifest=m, kw=kw, belt_kw=belt_kw),
                                         timeout=110)
         except RuntimeError as _e:
-            return _api_error(f'STEP error: {_e}')
+            return _step_error('STEP error', _e)
         lone = _asm.single_make(m)
         if lone:            # one pulley alone: its own STEP, named as /download/step names it
             step_bytes = _rename_step_product(step_bytes, lone['name'])
@@ -3727,7 +3767,7 @@ def download_assembly_step():
     except Exception as e:
         import logging as _log, traceback as _tb
         _log.getLogger(__name__).error('assembly STEP failed: %s\n%s', e, _tb.format_exc())
-        return _api_error(f'Error generating the assembly STEP: {e}')
+        return _step_error('Error generating the assembly STEP', e)
 
 
 @app.route('/download/all-step')
@@ -3813,7 +3853,7 @@ def download_all_step():
         try:
             step_bytes = _run_ss_worker(worker_kw)
         except RuntimeError as _e:
-            return _api_error(f'STEP error: {_e}')
+            return _step_error('STEP error', _e)
 
         fname = _fname_stem + '.step'
         # All-parts STEP is always an assembly — don't overwrite individual part names.
@@ -4469,7 +4509,7 @@ def download_flange_step():
         try:
             step_bytes = _run_ss_worker(dict(kw, export_type='flange'))
         except RuntimeError as _e:
-            return _api_error(f'Flange STEP error: {_e}')
+            return _step_error('Flange STEP error', _e)
 
         suffix   = '-upper-flange' if which == 'top' else '-lower-flange'
         type_tag = '3DP' if fp['flange_3dprint'] else 'Metal'
@@ -5165,6 +5205,7 @@ def _payment_settings():
     }
 
 
+_STARTED.append(time.time())
 _accounts_state = init_accounts(
     app, log_dir=_LOG_DIR,
     enabled=os.environ.get('TOKENS_ENABLED') == '1',
@@ -5236,11 +5277,18 @@ def _reporter():
 # page saw (a request cut off at the time limit, a lost instance) — for the admin
 # page's Download failures tab (cct_common.download_failures). The database on
 # Cloud Run; locally a file beside the logs.
-from cct_common.download_failures import (DownloadFailures, record_job_failure,
-                                          register_download_failure_log)
+from cct_common.download_failures import (DownloadFailures, is_testing, record_job_failure,
+                                          register_download_failure_log, request_browser)
+
+
+class _Failures(DownloadFailures):
+    def add(self, *, error='', **kw):
+        return super().add(error=_with_step_trace(error), **kw)
+
+
 _failure_store = None
 try:
-    _failure_store = DownloadFailures(os.environ.get('DATABASE_URL', '').strip()
+    _failure_store = _Failures(os.environ.get('DATABASE_URL', '').strip()
                                       or os.path.join(_LOG_DIR, 'download_failures.db'))
 except Exception:
     app.logger.exception('download failures will not be kept: the store would not open')
@@ -5302,6 +5350,19 @@ register_bundle_routes(
 # and hook; a charged result still claims only after its last piece.
 from cct_common.streaming import stream_large_responses
 _stream_large = stream_large_responses(app)   # tests lower its .over / .piece
+
+
+def _say_start(began: float) -> str:
+    """Where a server start went, for the log: live starts took 10 to 34 s and nothing said why
+    (2026-12-23). `began`: when the process began."""
+    top, code, end = _STARTED[0], _STARTED[1], _STARTED[2]
+    return (f'pulley start: {top - began:.1f} s to app.py, {code - top:.1f} s our code, '
+            f'{end - code:.1f} s accounts and database, {end - began:.1f} s in all')
+
+
+_STARTED.append(time.time())
+if os.environ.get('K_SERVICE') and _HAVE_PSUTIL:            # Cloud Run
+    print(_say_start(psutil.Process().create_time()), file=sys.stderr, flush=True)
 
 
 if __name__ == '__main__':

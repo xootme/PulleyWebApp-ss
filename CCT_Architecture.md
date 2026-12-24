@@ -48,7 +48,7 @@ Every tool is a self-contained Flask application in its own GitHub repo. The sam
 | `exporters/` | Format-specific exporters (SVG, DXF, STL, STEP, PNG) |
 | `cct_common.job_queue` (vendored) | Session + queue state (disk-persisted); disabled by `QUEUE_DISABLED` |
 | `exporters/step_worker.py` | STEP subprocess worker — cadquery path (unexercised fallback) |
-| `exporters/step_worker_ss.py` | STEP subprocess worker — small_step Rust path (fast, no cadquery) |
+| `exporters/step_worker_ss.py` | STEP via the small_step Rust binary, called in the web process (`run()`; no cadquery) |
 | `templates/index.html` | Full UI — all controls, JS, Three.js 3D viewer |
 | `static/style.css` | All styles; bump `?v=N` on the CSS link when changed |
 | `static/*_help.html` | Context help panels |
