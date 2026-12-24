@@ -4,8 +4,13 @@ part's z (the owner, 2026-10-29: "fix the drag"; the page's own viewer made
 its OrbitControls before setting camera.up, so they orbited +y). The views
 and the drag are driven in tests/browser/parity_ui.js; these pin the page's
 side of them."""
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = (ROOT / 'templates' / 'index.html').read_text(encoding='utf-8')
@@ -33,6 +38,24 @@ def test_the_controls_orbit_the_parts_z():
     call = _call(PAGE, PAGE.index('threeViewer = createViewer('))
     assert re.search(r'\bOrbitControls\s*,', call), call[:200]
     assert 'extends OrbitControls' not in PAGE and 'up.set(0, 1, 0)' not in call
+
+
+@pytest.mark.skipif(not shutil.which('node'), reason='node is not on PATH')
+def test_the_view_starts_once_and_again_after_a_failure():
+    """Two updates while the viewer's files load share one start; a start that failed is tried again.
+    tests/browser/turn_ui.js does it in Chrome, with the viewer's file held back."""
+    start = PAGE[PAGE.index('let _viewerStart = null;'):PAGE.index('async function _startViewer() {')]
+    out = subprocess.run(['node', '-e', start + """
+let n = 0, fail = true;
+async function _startViewer() { n++; await new Promise(r => setTimeout(r, 5)); if (fail) throw new Error('no file'); }
+(async () => {
+  const said = [];
+  for (const start of [init3D(), init3D()]) await start.then(() => said.push('fulfilled'), () => said.push('rejected'));
+  const first = n; fail = false;
+  const one = init3D(), two = init3D(); await one; await two; await init3D();
+  console.log(JSON.stringify([said, first, n]));
+})();"""], capture_output=True, text=True, timeout=60)
+    assert json.loads(out.stdout) == [['rejected', 'rejected'], 1, 2], out.stderr[-400:]
 
 
 def test_top_and_bottom_keep_the_pages_up():

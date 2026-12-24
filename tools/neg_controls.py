@@ -424,6 +424,10 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         {"catcher": 'tests/test_screw_nan.py::test_refused_with_the_default'}),
     'screw: ordinary numbers are clamped': ('geometry/set_screw.py', "return min(limits[1], max(limits[0], value))", "return value",
         {"catcher": 'tests/test_screw_nan.py::test_ordinary_numbers_are_held_to_their_limits'}),
+    '3D view: started once': ('templates/index.html', "  _viewerStart = _viewerStart || _startViewer()", "  _viewerStart = _startViewer()",
+        {"catcher": 'tests/test_viewer3d.py::test_the_view_starts_once_and_again_after_a_failure'}),
+    '3D view: a failed start is tried again': ('templates/index.html', ".catch(e => { _viewerStart = null; throw e; });", ";",
+        {"catcher": 'tests/test_viewer3d.py::test_the_view_starts_once_and_again_after_a_failure'}),
     'count: inf in a feature that is off': ('app.py', "    return int(number) if math.isfinite(number) else default", "    return int(number)",
         {"catcher": 'tests/test_screw_nan.py::test_a_count_left_in_a_feature_that_is_off_changes_nothing'}),
     # a spoked pulley is joined as outlines (the owner's "triangles yes", 2026-12-24)

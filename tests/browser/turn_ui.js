@@ -188,6 +188,46 @@ async function main() {
   await settled('one pulley');
   check('one pulley: Turn is not offered', !(await shown('#spin_btn')));
 
+  // A value changed while the viewer's file is still loading: one viewer, and its picture is there
+  // (each update started its own on the one canvas, which stayed blank, until 2026-12-24)
+  let held = null;
+  ws.addEventListener('message', ev => {
+    const m = JSON.parse(ev.data);
+    if (m.method === 'Fetch.requestPaused') held = m.params.requestId;
+  });
+  await send('Network.enable'); await send('Network.setCacheDisabled', { cacheDisabled: true });
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*cct_viewer3d.js*' }] });
+  const { result: { identifier } } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__viewers = 0;
+    const plain = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...more) {
+      if (this.id === 'three-canvas' && /webgl/.test(kind)) window.__viewers++;
+      return plain.call(this, kind, ...more);
+    };` });
+  await send('Page.navigate', { url: `${BASE}/?family=HTD&pitch=5M&teeth=30&bore=8&belt_height=10` });
+  await waitFor("document.readyState === 'complete' && typeof previewTab !== 'undefined'", 60000);
+  await js("(() => { const fb = document.getElementById('feature_build'); if (!fb.checked) fb.click(); })()");
+  for (const t = Date.now(); !held && Date.now() - t < 60000;) await sleep(50);
+  check('held back: the page asked for the viewer', held);
+  await js(`(() => { const plain = update3DPreview; window.__updates = 0;
+    update3DPreview = () => { window.__updates++; return plain(); };
+    const e = document.getElementById('teeth'); e.value = 44; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  check('held back: the change asked for a second update', await waitFor('window.__updates > 0', 30000));
+  await send('Fetch.continueRequest', { requestId: held });
+  await send('Fetch.disable');
+  await settled('the viewer let go');
+  await frames(5);
+  check('held back: one viewer is started', await js('window.__viewers') === 1, await js('window.__viewers'));
+  const at = await js("(() => { const b = document.getElementById('three-canvas').getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height, scale: 1 }; })()");
+  const png = (await send('Page.captureScreenshot', { format: 'png', clip: at })).result.data;
+  const drawn = await js(`(async () => { const i = new Image(); i.src = 'data:image/png;base64,${png}'; await i.decode();
+    const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+    const x = c.getContext('2d'); x.drawImage(i, 0, 0);
+    const p = x.getImageData(0, 0, c.width, c.height).data; let n = 0;
+    for (let k = 0; k < p.length; k += 4) if (p[k] < 225) n++;
+    return 400 * n / p.length; })()`);                    // % of the picture that isn't background
+  check('held back: the pulley is drawn', drawn > 2, drawn);
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+
   finish(errors);
   ws.close(); chrome.kill();
 }

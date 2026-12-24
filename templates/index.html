@@ -4220,9 +4220,15 @@ async function update3DPreview() {
   }
 }
 
-async function init3D() {
-  if (threeRenderer) return;   // already initialised
+// One start, however many updates ask while its files load: each used to start a viewer of its
+// own on the one canvas, which then stayed blank until it was dragged (found by Sprocket, 2026-12-24).
+let _viewerStart = null;
+function init3D() {
+  _viewerStart = _viewerStart || _startViewer().catch(e => { _viewerStart = null; throw e; });
+  return _viewerStart;
+}
 
+async function _startViewer() {
   document.getElementById('preview-footer').textContent = 'Loading 3D viewer…';
 
   // Lazy-load Three.js from local static files
