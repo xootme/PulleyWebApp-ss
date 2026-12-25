@@ -76,6 +76,35 @@ height: MXL is ISO 5296's 1.14", CHANGELOG.md.
 5. **60° minimum wrap citation.** The rule is LPP printed p.68 (PDF 70), §V.C; `belt_specs.py`
    and the app.py warning cite "p. 64" (registration and alignment). Text only.
 
+## ADR-022 — small_step 0.8.0: colour and assembly STEP vocabulary (D035)
+**Date:** 2026-10-07 · **Status:** Active (corrected 2026-12-25 against small_step 0.43.1's files)
+
+small_step 0.8.0 (2026-10-07) added `--color` (on `combined`, `extrude`, `assemble`) and the
+`assemble` subcommand (a multi-part STEP from a JSON manifest). Both introduce
+STEP entity types outside the pre-0.8.0 set. Recorded here per D035: a new type
+is a decision, not a silent widening of the allowed list.
+
+**Colour** (`--color #RRGGBB` on any command):
+`COLOUR_RGB`, `FILL_AREA_STYLE_COLOUR`, `FILL_AREA_STYLE`,
+`SURFACE_STYLE_FILL_AREA`, `SURFACE_SIDE_STYLE`, `SURFACE_STYLE_USAGE`,
+`PRESENTATION_STYLE_ASSIGNMENT`, `STYLED_ITEM`,
+`MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION`.
+These appear in every coloured STEP and in no uncoloured one.
+
+**Assembly** (`assemble`: the whole-design download, `/download/assembly-step`):
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE`, `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`,
+`REPRESENTATION_RELATIONSHIP`, `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`,
+`ITEM_DEFINED_TRANSFORMATION`, `SHAPE_REPRESENTATION`, `SHAPE_REPRESENTATION_RELATIONSHIP`.
+A single pulley's STEP has none of them, also when its metal flanges are separate
+solids: each solid is then its own product, side by side, with no tree above them.
+
+What the tests hold: `tests/test_step_colors.py`, that a pulley's file has its one
+colour and a `STYLED_ITEM` for every solid; `tests/test_assembly_step.py`, that an
+assembly is one tree (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`) with every part in it, named,
+coloured and, read by OpenCASCADE, in its place. Neither holds the whole list of
+entity types: a small_step that writes a new one would pass. `tools/compare_step.py`
+compares two builds' files face by face when the pin moves.
+
 ## ADR-021 — A flange sits on the pulley: inward overlap ≥ max(3 mm, h)
 **Date:** 2026-10-01 · **Status:** Active (STL, cadquery STEP, small_step STEP)
 
@@ -575,7 +604,8 @@ FreeCAD, SolidWorks and the web.
 - **One purchase unlocks the whole design on screen**, not a single part: a two-pulley
   drive with its belt and flanges at STEP tier costs 3 tokens. The design is
   identified by a hash of its parameters (`cct_common.tokens.design_key`).
-- **Unlocks last 24 hours.** Re-downloading any unlocked format of that design is
+- **Unlocks last 24 hours** (since 2026-12-17 the setting is "forever": a design once paid
+  for stays free to download again). Re-downloading any unlocked format of that design is
   free in that time; moving up a tier costs only the difference (STL → STEP = 1).
 - **New accounts get signup tokens** (a one-time grant). No weekly free allowance;
   the weekly trial limit (`register_trial_download`, `/api/fp-token`) is retired.
