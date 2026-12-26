@@ -80,6 +80,12 @@ NIGHT_SKIPS = {
 # to master before each night.)
 
 
+# The one skip that is meant, and only inside a control's run (CCT_NEG_CONTROL set), where that check would
+# catch every control: test_gate_scripts.py's. The ordinary night still runs it (the 12-25 night failed on this;
+# the owner's yes, 2026-12-26).
+CONTROL_SKIP = "a control's own break takes its text out"
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     rep = (yield).get_result()
@@ -87,6 +93,8 @@ def pytest_runtest_makereport(item, call):
         return
     reason = rep.longrepr[2] if isinstance(rep.longrepr, tuple) else str(rep.longrepr)
     reason = reason.removeprefix('Skipped: ')
+    if os.environ.get('CCT_NEG_CONTROL') and reason == CONTROL_SKIP:
+        return
     if reason not in NIGHT_SKIPS:
         rep.outcome = 'failed'
         rep.longrepr = (f'skipped at night ({reason}): the night must run it, or conftest.NIGHT_SKIPS '

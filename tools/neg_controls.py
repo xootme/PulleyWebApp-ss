@@ -272,6 +272,12 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
     "idle: a typed OD is work until it runs": ("templates/index.html",
         "if (n === 1) { cancelLater(odTimer1); odTimer1 = later(",
         "if (n === 1) { clearTimeout(odTimer1); odTimer1 = setTimeout("),
+    "night: only a control's run may skip that check":("tests/conftest.py",
+        "    if os.environ.get('CCT_NEG_CONTROL') and reason == CONTROL_SKIP:", "    if reason == CONTROL_SKIP:",
+        {"catcher": "tests/test_night_skips.py::test_the_ordinary_night_may_not"}),
+    "night: a control's run may skip nothing else":("tests/conftest.py",
+        "    if os.environ.get('CCT_NEG_CONTROL') and reason == CONTROL_SKIP:", "    if os.environ.get('CCT_NEG_CONTROL'):",
+        {"catcher": "tests/test_night_skips.py::test_a_controls_run_at_night_may_skip_nothing_else"}),
     "night: a skip fails the night":("tests/conftest.py", "    if reason not in NIGHT_SKIPS:", "    if False:"),
     # the test Postgres on msi (CCTCommon's run, 2026-11-07)
     "tests: no test URL carries the Postgres password": ("tests/conftest.py",
