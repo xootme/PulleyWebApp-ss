@@ -179,6 +179,13 @@ async function main() {
   await settled('signed in'); await js('window.cctTokens.ready');
   check('signed in: header shows email and 10 tokens',
         await js("document.querySelector('.cct-account-email')?.textContent === 'ui-test@example.com' && document.getElementById('cct-balance')?.textContent === '10 tokens'"));
+  // On a phone the title bar also holds the address and the balance: the page stays as wide as the screen (12-26).
+  for (const width of [390, 360]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true });
+    check(`signed in: a ${width} px phone's page is as wide as the screen`,
+          await waitFor(`document.documentElement.scrollWidth === ${width}`, 5000), await js('document.documentElement.scrollWidth'));
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
   // Named shares (cct_common 0.61.0) ship off: no Share button and no My account menu.
   const shares = await js("[!!document.getElementById('cct-share'), !!document.getElementById('cct-account-menu')].join()");
   check(`named_shares off: the header has no Share and no account menu (${shares})`, shares === 'false,false');

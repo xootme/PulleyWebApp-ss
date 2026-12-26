@@ -6,6 +6,9 @@ an entry sits under "Unreleased".
 
 ## Unreleased
 
+- **The page fits a phone.** On a phone the page was wider than the screen, and
+  the Download window opened half off it. The title bar and the rows under it
+  now wrap, and the window is whole.
 - **Downloads no longer hang.** Some downloads waited about a minute and then
   failed with an error: a server worker could start unable to take one. Each
   worker now starts ready (cct_common 0.26.0).

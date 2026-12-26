@@ -329,8 +329,6 @@ async function main() {
   const KNOWN = {   // id -> [what it allows, the items' words]; campaign 2026-12-15-formatting-standard-0100-sync
     labels: ['Family and Pitch labels sit beside their boxes: .cct-pair waits on the owner\'s before/after',
              [/^label\.has-picture "Family" for select#family /, /^label\.has-picture "Pitch" for select#pitch /]],
-    phone: ['the page is wider than a 390 px phone: known at 0.100.0, not yet fixed',
-            [/^the page is \d+ px wide on a 390 px screen$/]],
     titlebar: ['the title bar on a phone: known at 0.100.0, not yet fixed', [/^the title bar is [\d.]+ px high, not 54 ± 2$/]],
   };
   const fmt = async (where, ids, phone) => {
@@ -345,7 +343,25 @@ async function main() {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await send('Page.navigate', { url: BASE + '/' });
   await settled('the page at 390 px');
-  await fmt('phone', ['labels', 'phone', 'titlebar'], true);
+  await fmt('phone', ['labels', 'titlebar'], true);
+  // The page as wide as the phone, in both modes, and the Download window whole on it (12-26: the Centre Distance
+  // and Belt Height rows and the title bar made it 678 px, and the window opened half off the screen).
+  for (const on of [false, true]) for (const width of [390, 360]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true });
+    await js(`(() => { const c = document.getElementById('feature_build'); if (c.checked !== ${on}) c.click(); })()`);
+    await settled(`the phone page, 3D ${on}`);
+    const where = `${width} px phone, 3D Mode ${on ? 'on' : 'off'}`;
+    check(`${where}: the page is as wide as the screen`,
+          await waitFor(`document.documentElement.scrollWidth === ${width} && document.body.classList.contains('feature-build') === ${on}`, 5000),
+          await js('document.documentElement.scrollWidth'));
+    await js('openDownloadWindow()');
+    await waitFor("document.querySelector('.cct-dialog')?.getBoundingClientRect().width > 0");
+    const win = await js(`(() => { const r = document.querySelector('.cct-dialog').getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`);
+    check(`${where}: the Download window is whole`, win.left >= 0 && win.top >= 0 && win.right <= width && win.bottom <= 844, win);
+    await js("[...document.querySelectorAll('.cct-dialog button')].find(b => b.textContent.trim() === 'Cancel').click()");
+    await waitFor("!document.querySelector('.cct-dialog')");
+  }
   await send('Emulation.clearDeviceMetricsOverride');
 
   check('no page errors', errors.length === 0, errors);

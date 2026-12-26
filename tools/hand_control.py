@@ -43,6 +43,11 @@ HAND = {
     # the zip's spinner (the 11-02 night): seen however briefly it shows, and missed when it never does
     'zip: no spinner while the files are built': ('tokens_ui', PAGE, [
         ("      const done = _busy('Building your files…');", "      const done = () => {};")]),
+    # a phone (2026-12-26): the rows and the title bar wrap, or the Download window opens half off the screen
+    'phone: the rows under the title bar do not wrap': ('parity_ui', 'static/style.css', [
+        ('.drive-bar .drive-spacing, .drive-bar .belt-group { flex-wrap: wrap; }', '')]),
+    'phone: the title bar does not wrap': ('tokens_ui', 'static/style.css', [
+        ('header .header-inner { flex-wrap: wrap; gap: 8px 12px; }', '')]),
     # the key slot's two Auto-fixes (the owner, 2026-11-04): the page shows (b) beside (a)
     'screws: the second Auto-fix never shows': ('screw_ui', PAGE, [
         ("    const fixes = (data.fixes || [data.fix]).filter(Boolean);",
