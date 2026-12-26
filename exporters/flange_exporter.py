@@ -556,7 +556,7 @@ _SUPPORT_SIDE_GAP = 1.0
 
 
 def _build_buttress_mesh(
-    r_ti: float, z_ti: float,    # inner tip: (R_OD + 1 mm, flat_underside - air_gap)
+    r_ti: float, z_ti: float,    # inner tip: (R_OD + 1 mm, underside there - air_gap)
     r_to: float, z_to: float,    # outer tip: (r_outer, angled_underside - air_gap)
     r_tube: float,               # tube inner radius (r_outer + 1mm); outer face is flush here
     z_bed: float,                # bed level (tube bottom)
@@ -566,7 +566,7 @@ def _build_buttress_mesh(
     """Flying-buttress rib whose outer vertical face is flush with the support tube.
 
     Cross-section in r-Z (quadrilateral A-B-C-D):
-      A = (r_ti,   z_ti)   inner tip (under flat flange, air gap included)
+      A = (r_ti,   z_ti)   inner tip (under angled flange, air gap included)
       B = (r_to,   z_to)   outer tip (under angled flange, air gap included)
       C = (r_tube, z_to)   tube top  (1mm step outward from B at the same height)
       D = (r_tube, z_bed)  tube base (bed level)
@@ -649,7 +649,11 @@ def build_support_ribs(
 
         r_outer = R_OD + rim_r   # outer rim of upper flange
 
-        z_ti  = belt_height_mm - air_gap            # flat underside of flange (air gap in)
+        # the rib's tip stands _SUPPORT_SIDE_GAP clear of the tooth tips, so it never touches the
+        # teeth (the owner, 2026-10-08); its top follows the flange's underside, which rises from
+        # the tooth tips on, so the air gap is even (the owner, 2026-12-25)
+        r_tip = min(R_OD + _SUPPORT_SIDE_GAP, r_outer - nozzle_dia)
+        z_ti  = belt_height_mm + max(0.0, r_tip - R_OD) * math.tan(angle_rad) - air_gap
         z_to  = belt_height_mm + z_angled - air_gap # angled outer underside (air gap in)
         z_bed = -f_h                                # bed level = bottom of lower flange
 
@@ -692,9 +696,6 @@ def build_support_ribs(
         start_angle = math.pi / n_ribs
 
         meshes = [tube_mesh]
-        # the rib's tip stands _SUPPORT_SIDE_GAP clear of the tooth tips, so it
-        # never touches the teeth (the owner, 2026-10-08)
-        r_tip = min(R_OD + _SUPPORT_SIDE_GAP, r_outer - nozzle_dia)
         for k in range(n_ribs):
             theta = start_angle + k * 2.0 * math.pi / n_ribs
             meshes.append(_build_buttress_mesh(

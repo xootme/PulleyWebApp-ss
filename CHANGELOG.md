@@ -18,6 +18,9 @@ an entry sits under "Unreleased".
   pulley's teeth are narrower, so they take less: 0.29 mm on an HTD 5M pulley
   with 12 teeth, where it was 0.40. A design saved with more is made at the
   new limit, and says so; downloading one you paid for is still free.
+- **Print supports hold the whole flange.** Under a top flange printed in
+  place, the support ribs left a wider gap at their inner end than the Air Gap
+  says: 0.47 mm for 0.2 at a 15° flange. The gap is now the same all along.
 - **RPP 20M belts are drawn right.** The belt's tooth came out much too
   narrow, from a misprint in the standard. Pulleys are not affected.
 - **Downloads no longer hang.** Some downloads waited about a minute and then
