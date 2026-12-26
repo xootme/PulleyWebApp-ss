@@ -68,5 +68,13 @@ class Charges(_c.Charges):
         super().__init__(part2_prefix="p2_", aliases=ALIASES,
                          route_only_keys=ROUTE_ONLY_KEYS, formats=FORMATS)
 
+    @staticmethod
+    def _request_params() -> dict:
+        """The design as the request sent it, not with the compensation it is made at (app.py's
+        _refuse_bad_settings): what was paid for stays paid for."""
+        from flask import g
+        sent = g.get("params_as_sent")
+        return _c.Charges._request_params() if sent is None else sent.to_dict()
+
 
 charges = Charges()

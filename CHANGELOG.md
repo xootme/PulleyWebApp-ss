@@ -6,6 +6,20 @@ an entry sits under "Unreleased".
 
 ## Unreleased
 
+- **Belt grooves have the standards' true shape.** The grooves for HTD, RPP,
+  STD and inch (MXL to XXH) belts came out too narrow, most on pulleys with
+  few teeth: by 0.45 mm on an HTD 5M pulley with 12 teeth. They now match ISO
+  13050 and ISO 5294 (STD 2M, 3M and 5M, which the standard leaves out, are
+  drawn the same way), so belts sit more freely. GT 5M grooves are wider too,
+  and 0.15 mm deeper, for the belt's full tooth. **These files come out
+  different if downloaded again.** If you print one pulley to match one you
+  already have, print both again.
+- **3D Print Compensation: less for small teeth.** With wider grooves the
+  pulley's teeth are narrower, so they take less: 0.29 mm on an HTD 5M pulley
+  with 12 teeth, where it was 0.40. A design saved with more is made at the
+  new limit, and says so; downloading one you paid for is still free.
+- **RPP 20M belts are drawn right.** The belt's tooth came out much too
+  narrow, from a misprint in the standard. Pulleys are not affected.
 - **Downloads no longer hang.** Some downloads waited about a minute and then
   failed with an error: a server worker could start unable to take one. Each
   worker now starts ready (cct_common 0.26.0).

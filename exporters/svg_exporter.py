@@ -10,9 +10,9 @@ The download SVG includes an info panel below the profile listing all
 parameters and a website callout.
 """
 import math
+from geometry.finished_groove import groove_on_pulley
 from geometry.pulley_geometry import (
-    generate_profile_groove, _build_groove_points,
-    wrap_groove_to_pulley, PULLEY_SPECS, PROFILE_KEY_PREFIX,
+    PULLEY_SPECS, PROFILE_KEY_PREFIX,
     build_two_pulley_belt, BELT_FAMILIES,
 )
 from exporters.png_exporter import _spoke_void_polygons
@@ -699,11 +699,7 @@ def generate_svg(
     backlash_mm    = max(-pitch_val, min(backlash_mm,    pitch_val))
     print_extra_mm = max(0.0,        min(print_extra_mm, pitch_val))
 
-    container    = generate_profile_groove(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
-    groove_prims = container.primitives[1:-1]
-    groove_pts   = _build_groove_points(groove_prims, family)
-
-    wrapped, R_OD, edge_a = wrap_groove_to_pulley(groove_pts, spec, num_teeth, print_extra_mm)
+    wrapped, R_OD, edge_a = groove_on_pulley(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
 
     R_pitch = (spec['pitch'] * num_teeth) / (2.0 * math.pi)
     R_bore  = bore_mm / 2.0
@@ -1021,10 +1017,7 @@ def generate_rim_layer_svg(
     backlash_mm    = max(-pitch_val, min(backlash_mm,    pitch_val))
     print_extra_mm = max(0.0,        min(print_extra_mm, pitch_val))
 
-    container    = generate_profile_groove(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
-    groove_prims = container.primitives[1:-1]
-    groove_pts   = _build_groove_points(groove_prims, family)
-    wrapped, R_OD, edge_a = wrap_groove_to_pulley(groove_pts, spec, num_teeth, print_extra_mm)
+    wrapped, R_OD, edge_a = groove_on_pulley(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
 
     R_bore = bore_mm / 2.0
     t_ang  = 2.0 * math.pi / num_teeth
@@ -1144,11 +1137,7 @@ def generate_svg_dual(
     pe2 = clamp(print_extra_mm2, 0.0, pitch_val)
 
     def _build(num_teeth, cl, bl, pe):
-        container  = generate_profile_groove(family, key, num_teeth, cl, pe, bl)
-        prims      = container.primitives[1:-1]
-        pts        = _build_groove_points(prims, family)
-        wrapped, R_OD, edge_a = wrap_groove_to_pulley(pts, spec, num_teeth, pe)
-        return wrapped, R_OD, edge_a
+        return groove_on_pulley(family, key, num_teeth, cl, pe, bl)
 
     wrapped1, R_OD1, edge_a1 = _build(num_teeth1, cl1, bl1, pe1)
     wrapped2, R_OD2, edge_a2 = _build(num_teeth2, cl2, bl2, pe2)

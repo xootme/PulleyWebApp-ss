@@ -14,7 +14,7 @@ BORE      – bore / centre hole
 
 Arc direction note
 ------------------
-wrap_groove_to_pulley returns points in "compass" convention:
+groove_on_pulley returns points in "compass" convention:
     (r·sin a, r·cos a)  where a is measured clockwise from +Y.
 The SVG exporter places teeth with a clockwise rotation (same convention).
 In standard DXF / math coordinates (Y-up, CCW positive), the OD arcs appear
@@ -29,9 +29,6 @@ import ezdxf
 
 from exporters.png_exporter import _spoke_void_polygons, _spoke_void_segments
 from geometry.pulley_geometry import (
-    generate_profile_groove,
-    _build_groove_points,
-    wrap_groove_to_pulley,
     PULLEY_SPECS,
     PROFILE_KEY_PREFIX,
     build_two_pulley_belt,

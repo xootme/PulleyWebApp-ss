@@ -7,9 +7,9 @@ import math
 import io
 from PIL import Image, ImageDraw
 
+from geometry.finished_groove import groove_on_pulley
 from geometry.pulley_geometry import (
-    generate_profile_groove, _build_groove_points,
-    wrap_groove_to_pulley, PULLEY_SPECS, PROFILE_KEY_PREFIX,
+    PULLEY_SPECS, PROFILE_KEY_PREFIX,
     build_two_pulley_belt, BELT_FAMILIES,
 )
 
@@ -666,11 +666,7 @@ def _generate_png_legacy(
     backlash_mm    = max(-pitch_val, min(backlash_mm,    pitch_val))
     print_extra_mm = max(0.0,        min(print_extra_mm, pitch_val))
 
-    container    = generate_profile_groove(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
-    groove_prims = container.primitives[1:-1]
-    groove_pts   = _build_groove_points(groove_prims, family)
-
-    wrapped, R_OD, edge_a = wrap_groove_to_pulley(groove_pts, spec, num_teeth, print_extra_mm)
+    wrapped, R_OD, edge_a = groove_on_pulley(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
 
     R_pitch = (spec['pitch'] * num_teeth) / (2.0 * math.pi)
     R_bore  = bore_mm / 2.0
@@ -799,10 +795,7 @@ def _build_pulley_poly(family, pitch, num_teeth, clearance_mm, backlash_mm, prin
     clearance_mm   = max(-pitch_val, min(clearance_mm,   pitch_val))
     backlash_mm    = max(-pitch_val, min(backlash_mm,    pitch_val))
     print_extra_mm = max(0.0,        min(print_extra_mm, pitch_val))
-    container    = generate_profile_groove(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
-    groove_prims = container.primitives[1:-1]
-    groove_pts   = _build_groove_points(groove_prims, family)
-    wrapped, R_OD, edge_a = wrap_groove_to_pulley(groove_pts, spec, num_teeth, print_extra_mm)
+    wrapped, R_OD, edge_a = groove_on_pulley(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
     return wrapped, R_OD, edge_a, spec
 
 

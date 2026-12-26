@@ -40,6 +40,7 @@ except ImportError:
     _HAVE_PSUTIL = False
 from datetime import datetime, timedelta
 from flask import Flask, render_template, request, Response, jsonify, send_from_directory, send_file, redirect
+from flask import g, has_request_context
 from werkzeug.datastructures import CombinedMultiDict, ImmutableMultiDict
 from cct_common.job_queue import (
     create_job, get_job, start_job, update_progress, finish_job, get_queue_status,
@@ -714,6 +715,16 @@ def _refuse_bad_settings():
         request.args = ImmutableMultiDict([(k, v) for k, v in request.args.items(multi=True)
                                            if not _labels.blank_number(k, v)])
         request.values = CombinedMultiDict([request.args, request.form])
+    # A compensation the teeth took before ADR-026 is made at what they take now, in every file
+    # and picture; charging and the file's own record of the design read it as sent, so it is
+    # the same purchase. /api/dimensions reads it itself, to say so.
+    if request.method == 'GET' and path != '/api/dimensions':
+        from geometry import print_comp
+        made, lines = print_comp.made_at(request.args)
+        if lines:
+            g.params_as_sent = request.args
+            request.args = made
+            request.values = CombinedMultiDict([request.args, request.form])
     return None
 
 
@@ -1985,17 +1996,19 @@ def _dimensions(args):
     page's /api/dimensions and the agents' /api/v1/check). Raises ValueError."""
     from geometry import belt_specs as bs
     from exporters.flange_exporter import _pulley_radii
+    from geometry import print_comp
     family, pitch = args.get('family', 'HTD'), args.get('pitch', '5M')
     key = _resolve_key(family, pitch)
     if key is None or key not in PULLEY_SPECS:
         raise ValueError(f'Unknown profile {family}/{pitch}')
+    args, made_lines = print_comp.made_at(args)
     spec = PULLEY_SPECS[key]
     dual = args.get('dual') == 'true'
     belt_w = max(1.0, _safe_float(args.get('belt_height'), 10.0))
     extra_w = max(0.0, _safe_float(args.get('clearance_height'), 0.0))
     three_d = args.get('feature_build', '1') == '1'
 
-    pulleys, warnings, changes, fix_set = [], [], [], {}
+    pulleys, warnings, changes, fix_set = [], list(made_lines), [], {}
     # More Auto-fixes, where a warning has more than one way out (the owner: up to three,
     # 2026-11-05): (b) and (c) are fix_set without what each one's 'drop' names, plus its 'set'.
     alts = {k: {'drop': set(), 'drop_changes': [], 'set': {}, 'changes': []} for k in 'bc'}
@@ -2357,6 +2370,7 @@ def _dimensions(args):
     fixes = fix_options([{'set': fix_set, 'changes': changes}]
                         + [other_way(a) for a in alts.values() if a['set']])
     return {'pulleys': pulleys, 'drive': drive, 'warnings': warnings,
+            'made': made_lines,             # the Download window says these too
             'fix': fixes[0] if fixes else None, 'fixes': fixes}
 
 
@@ -2865,6 +2879,11 @@ def _api_error(message, status=400):
     return jsonify({'error': message}), status
 
 
+def request_args():
+    """This request's query, or None outside one (a background job)."""
+    return request.args if has_request_context() else None
+
+
 def _design_of(args) -> dict:
     """The design a file embeds for Import: the page's whole design when the request
     sends it (`design`, JSON: buildParams and the Belt Height), else the request's own
@@ -2880,6 +2899,8 @@ def _design_of(args) -> dict:
             d = None
         if isinstance(d, dict):
             return dict(d)
+    if args is request_args():
+        args = g.get('params_as_sent') or args       # not the compensation it was made at
     return {k: v for k, v in dict(args).items() if k != 'design'}
 
 
@@ -4095,7 +4116,7 @@ def api_validate_spoke_fillets():
         _sv2_line_circle_fillet, _sv2_line_line_fillet,
         _sv2_unit, _sv2_dot, _sv2_project,
     )
-    from geometry.pulley_geometry import generate_profile_groove, _build_groove_points, wrap_groove_to_pulley
+    from geometry.finished_groove import groove_on_pulley
     try:
         family   = request.args.get('family', 'HTD')
         pitch    = request.args.get('pitch',  '5M')
@@ -4113,9 +4134,7 @@ def api_validate_spoke_fillets():
         changed     = request.args.get('changed', 'tip')  # 'tip' or 'base'
 
         # Compute r_tooth_root from groove profile (clearance=0 for geometry check)
-        container  = generate_profile_groove(family, key, num_teeth, 0.0, 0.0, 0.0)
-        groove_pts = _build_groove_points(container.primitives[1:-1], family)
-        wrapped, _, _ = wrap_groove_to_pulley(groove_pts, spec, num_teeth, 0.0)
+        wrapped, _, _ = groove_on_pulley(family, key, num_teeth, 0.0, 0.0, 0.0)
         r_tooth_root = (min(_m.hypot(x, y) for x, y in wrapped)
                         if wrapped else num_teeth * spec['pitch'] / (2.0 * _m.pi))
 
@@ -4798,6 +4817,8 @@ def api_download_step_async():
             return refusal
         job = create_job('step', query_params)
 
+        from geometry import print_comp
+        made_params, _ = print_comp.made_at(query_params)     # charged and recorded as sent
         _app = app
 
         def generate_async():
@@ -4806,16 +4827,16 @@ def api_download_step_async():
             start_job(job.id)
             try:
                 with charges.charge_in_job(charge_ctx, '/api/download/step-async') as _charge_q:
-                    pulley = query_params.get('pulley', '1')
+                    pulley = made_params.get('pulley', '1')
                     family, pitch, num_teeth, bore_mm, belt_height, cl_mm, bl_mm, pr_ex = \
-                        _parse_stl_params(query_params, pulley)
+                        _parse_stl_params(made_params, pulley)
                     pfx = 'p2_' if pulley == '2' else ''
-                    hub_od, hub_h, sd, sc, cn, fd, kw_w, kw_h = _parse_hub_params(query_params, pfx)
+                    hub_od, hub_h, sd, sc, cn, fd, kw_w, kw_h = _parse_hub_params(made_params, pfx)
                     sp_en, sp_hub, sp_rim, sp_w, sp_ft, sp_fb, sp_c, sp_h, sp_split = \
-                        _parse_spoke_params(query_params, pfx)
+                        _parse_spoke_params(made_params, pfx)
                     eff_hub_od = sp_hub if (sp_en and sp_hub > bore_mm and hub_od <= bore_mm) else hub_od
-                    _fl_enabled = query_params.get(f'{pfx}flange_enabled') == '1'
-                    fp = _parse_flange_params(query_params, pfx) if _fl_enabled else {}
+                    _fl_enabled = made_params.get(f'{pfx}flange_enabled') == '1'
+                    fp = _parse_flange_params(made_params, pfx) if _fl_enabled else {}
 
                     update_progress(job.id, 20)
 
@@ -4825,10 +4846,10 @@ def api_download_step_async():
                         clearance_mm=cl_mm, backlash_mm=bl_mm, print_extra_mm=pr_ex,
                         hub_od_mm=eff_hub_od, hub_height_mm=hub_h,
                         screw_dia_mm=sd, screw_count=sc,
-                        **_step_screw_kw(query_params, pfx),
+                        **_step_screw_kw(made_params, pfx),
                         captured_nut=cn, flat_depth_mm=fd,
                         keyway_w_mm=kw_w, keyway_h_mm=kw_h,
-                        spline=_spline_of(query_params, pfx),
+                        spline=_spline_of(made_params, pfx),
                         spoke_count=sp_c if sp_en else 0,
                         spoke_width_mm=sp_w, spoke_hub_od_mm=sp_hub,
                         rim_depth_mm=sp_rim, fillet_tip_mm=sp_ft, fillet_base_mm=sp_fb,
@@ -5002,6 +5023,8 @@ def api_download_all_step_async():
             return refusal
         job = create_job('all-step', query_params)
 
+        from geometry import print_comp
+        made_params, _ = print_comp.made_at(query_params)     # charged and recorded as sent
         _app = app
 
         def generate_async():
@@ -5019,15 +5042,15 @@ def api_download_all_step_async():
                     import subprocess
                     import sys
 
-                    _build_kw = lambda pfx: _step_kw_of(query_params, pfx)   # noqa: E731
+                    _build_kw = lambda pfx: _step_kw_of(made_params, pfx)   # noqa: E731
 
                     update_progress(job.id, 10)  # Parsing
-                    dual = query_params.get('dual') == 'true'
+                    dual = made_params.get('dual') == 'true'
                     kw1 = _build_kw('')
                     kw2 = _build_kw('p2_') if dual else None
 
                     update_progress(job.id, 20)  # Building params
-                    belt_kw = _belt_step_kw(query_params, kw1, kw2) if dual else None
+                    belt_kw = _belt_step_kw(made_params, kw1, kw2) if dual else None
 
                     update_progress(job.id, 30)  # Generating STEP
 

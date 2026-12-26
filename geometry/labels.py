@@ -222,26 +222,40 @@ def check(args) -> None:
     compensation(args)
 
 
-def compensation(args) -> None:
-    """No more 3D Print Compensation than a pulley's teeth take: each tooth keeps at least half
-    its width, measured half-way up its height (geometry/print_comp.py; the owner, 2026-10-31
-    and 2026-11-02). After check()'s ranges, so the value, the family, the pitch and the teeth
-    are ones the page could have sent; the Auto-fix is the cap."""
-    from geometry import print_comp
+def compensations(args):
+    """(key, mm, family, pitch, teeth) of each pulley's 3D Print Compensation that is over 0; teeth as
+    the pulley is built, never under its belt's fewest."""
+    from geometry.pulley_geometry import PROFILE_KEY_PREFIX, PULLEY_SPECS
     p = limits().get("print_extra")
     for prefix in ("", "p2_"):
         key = prefix + "print_extra"
         raw = args.get(key)
         if p is None or raw is None or str(raw).strip() == "" or not _applies(p, args, prefix):
             continue
-        family = args.get("family") or limits()["family"].default
-        pitch = args.get("pitch") or limits()["pitch"].default
-        teeth = args.get(prefix + "teeth") or limits()["teeth"].default
         try:
-            cap = print_comp.cap(str(family), str(pitch), int(float(teeth)))
+            mm, teeth = float(raw), int(float(args.get(prefix + "teeth") or limits()["teeth"].default))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        family = str(args.get("family") or limits()["family"].default)
+        pitch = str(args.get("pitch") or limits()["pitch"].default)
+        spec = PULLEY_SPECS.get(PROFILE_KEY_PREFIX.get(family, "") + pitch)
+        if spec is not None and mm > 0:      # an unknown profile has its own refusal
+            yield key, mm, family, pitch, max(teeth, spec["min_teeth"])
+
+
+def compensation(args) -> None:
+    """No more 3D Print Compensation than a pulley's teeth take: each tooth keeps at least half
+    its width, measured half-way up its height (geometry/print_comp.py; the owner, 2026-10-31
+    and 2026-11-02). After check()'s ranges, so the value, the family, the pitch and the teeth
+    are ones the page could have sent; the Auto-fix is the cap. A value the cap took before
+    ADR-026 is not refused: print_comp.made_at makes the part at the cap."""
+    from geometry import print_comp
+    for key, mm, family, pitch, teeth in compensations(args):
+        try:
+            cap, accepted = print_comp.cap(family, pitch, teeth), print_comp.accepted(family, pitch, teeth)
         except (KeyError, ValueError, TypeError, IndexError):
             continue                     # a profile the outline can't be drawn for: its own refusal
-        if float(raw) > cap + 1e-9:
+        if mm > accepted + 1e-9:
             shown = "0" if cap == 0 else f"{cap:.2f}"
             raise SettingError(f"{label(key)} can be at most {shown} mm for these teeth: more would "
                                "leave each tooth less than half its width.", field(key), shown)

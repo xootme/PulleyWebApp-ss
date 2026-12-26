@@ -23,9 +23,9 @@ from shapely.geometry import Polygon as ShapelyPolygon, Point as ShapelyPoint
 from shapely.geometry.polygon import orient as shapely_orient
 from shapely.ops import unary_union as shapely_unary_union
 
+from geometry.finished_groove import groove_on_pulley
 from geometry.pulley_geometry import (
-    generate_profile_groove, _build_groove_points,
-    wrap_groove_to_pulley, PULLEY_SPECS, PROFILE_KEY_PREFIX,
+    PULLEY_SPECS, PROFILE_KEY_PREFIX,
     build_two_pulley_belt, BELT_FAMILIES,
     pulley_outline_segments, belt_outline_segments,
     getOuterDiameter,
@@ -510,12 +510,7 @@ def _build_outline_points(family, pitch, num_teeth,
     backlash_mm    = max(-pv, min(backlash_mm,    pv))
     print_extra_mm = max(0.0, min(print_extra_mm, pv))
 
-    container    = generate_profile_groove(family, key, num_teeth,
-                                           clearance_mm, print_extra_mm, backlash_mm)
-    groove_prims = container.primitives[1:-1]
-    groove_pts   = _build_groove_points(groove_prims, family)
-    wrapped, R_OD, edge_a = wrap_groove_to_pulley(groove_pts, spec,
-                                                   num_teeth, print_extra_mm)
+    wrapped, R_OD, edge_a = groove_on_pulley(family, key, num_teeth, clearance_mm, print_extra_mm, backlash_mm)
 
     t_ang = 2.0 * math.pi / num_teeth
 

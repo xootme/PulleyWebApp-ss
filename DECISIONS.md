@@ -1,5 +1,34 @@
 # Architectural Decision Records
 
+## ADR-026 — Grooves are drawn on the finished pulley, not bent from a strip
+**Date:** 2026-12-24
+**Status:** Designed (the owner's "grooves yes", "gt5 depth yes" and, 2026-12-25, "yes to all"); not live until their next yes
+
+**Context:** every groove was drawn on a flat strip and wrapped round the pulley. ISO 5294 Table 2 and
+ISO 13050 Tables 14, 23 and 32 dimension the finished groove, so wrapping made it too narrow towards the
+floor: HTD 5M 12T by 0.45 mm half-way down, XL 10T's floor 0.99 mm for the standard's 1.32. Confirmed by a
+separate script that rolls the standards' own cutting racks.
+
+**Decision:**
+- `geometry/finished_groove.py` draws imperial, HTD, RPP, STD and GT 5M grooves on the finished pulley;
+  `groove_on_pulley()` is what every file, preview and check asks. The tooth tip's arc is tangent to the
+  curved outside diameter; 3D print compensation offsets the exact curves.
+- S2M, S3M, S5M (our own numbers, scaled) and GT 5M (Gates' tooth) have no table; they are drawn the same
+  way. The other GT, T and AT stay wrapped (`pulley_geometry.wrap_groove_to_pulley`).
+- Fewer teeth than a table covers take its first row (they took its last, the biggest pulleys').
+- Loose stops widening when 0.02 mm of the outside diameter is left between two grooves.
+- GT 5M's groove is 1.93 mm + 0.02 clearance, Gates' tooth height; it was 1.778.
+- RPP's floor is flat; Figure 17 domes it by up to 0.04 mm.
+
+**Consequences:** saved designs hold settings, so they open and download with the new shape. The pulley's
+teeth are narrower, so the most 3D Print Compensation is less (HTD 5M 12T: 0.29 mm, was 0.40). The
+compensation is part of what a purchase is of, so refusing the old values would have charged a buyer again:
+a value up to the old limit (`print_comp.BEFORE`) is taken and the part made at the new one, and the page,
+the Download window and the agents' check say so. Charging, and the design a file embeds, keep it as sent.
+`tests/standard_grooves.py` holds the standards' numbers apart from the app's.
+
+---
+
 ## ADR-025 — The repo's .gitignore covers every venv
 **Date:** 2026-11-18 · **Status:** Active
 

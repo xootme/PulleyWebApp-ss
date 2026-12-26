@@ -30,7 +30,7 @@ TEST_RULES = [("templates/*", r"""\.get\(f?['"]/[?'"]""")]   # the page: the tes
 # changed file (glob, repo-relative, /) -> the harnesses it reaches
 HARNESS_RULES = [
     ("app.py", ALL), ("templates/index.html", ALL), ("static/style.css", ALL), ("static/cct_*", ALL),
-    ("cct_common/*", ALL), ("geometry/pulley_geometry.py", ALL), ("geometry/pulley_validation.py", ALL),
+    ("cct_common/*", ALL), ("geometry/pulley_geometry.py", ALL), ("geometry/finished_groove.py", ALL), ("geometry/pulley_validation.py", ALL),
     ("tests/browser/cdp*.js", ALL),
     ("tests/browser/lib/stall_report.js", ["roundtrip_ui", "parity_ui"]),
     ("tests/browser/lib/chrome_flags.js", ALL),

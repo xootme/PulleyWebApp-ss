@@ -26,7 +26,7 @@ from cct_common.testing import controls  # noqa: E402
 
 PG, SE, SF, SS = ("geometry/pulley_geometry.py", "exporters/step_exporter.py", "geometry/spoke_fit.py",
                   "geometry/set_screw.py")
-AP, EP = "app.py", "edge_proxy.py"
+AP, EP, FG = "app.py", "edge_proxy.py", "geometry/finished_groove.py"
 BREAKS = {  # name: (file, old, new); old must occur exactly once
     # the pulley itself
     "pitch diameter": (PG, "return (numTeeth * pitch_mm) / math.pi", "return (numTeeth * pitch_mm) / (2 * math.pi)"),
@@ -34,7 +34,38 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
                                                 "return getPitchDiameter(numTeeth, pitch_mm) - offset_mm"),
     "teeth from the outside diameter": (PG, "return round((outerDia_mm + 2.0 * offset_mm) * math.pi / pitch_mm)",
                                         "return round(outerDia_mm * math.pi / pitch_mm)"),
-    "RPP pitch diameter": (PG, "    PD    = number_of_teeth * pitch / math.pi", "    PD    = number_of_teeth * pitch / 3.0"),
+    # (was "RPP pitch diameter": RPP's groove is now drawn by finished_groove, as the others')
+    "groove: the outside radius it is drawn under": (FG, "    r_od = spec['pitch'] * num_teeth / (2.0 * math.pi) - spec['pitch_line_diff']",
+                                                     "    r_od = spec['pitch'] * num_teeth / 6.0 - spec['pitch_line_diff']"),
+    # grooves on the finished pulley (ADR-026)
+    "groove: drawn on the finished pulley, not bent": (FG, "    if key not in STRAIGHT:", "    if True:"),
+    "groove: the tip's arc meets the outside circle": (FG, "return math.hypot(x + r * nx, y + r * ny) > r_od - r",
+                                                       "return y + r * ny > r_od - r"),
+    "groove: Loose leaves the outside diameter": (FG, "    if half > 0 and _angle(right[-1]) > limit:", "    if False:"),
+    "groove: compensation moves every surface": (FG, "points.append((x + pe * nx, y + pe * ny))", "points.append((x + pe * nx, y))"),
+    "groove: STD's flank is centred on the pitch circle": (FG, "-(r_pitch * math.sin(a)) + bs, r_pitch * math.cos(a)",
+                                                           "-(r_pitch * math.sin(a)) + bs, r_pitch"),
+    "groove: few teeth take the table's first row": (FG, "        row = spec['ranges'][0]", "        row = spec['ranges'][-1]"),
+    "GT 5M: the groove takes the belt tooth": (PG, '{"min": 12, "max": 999, "Hg": 1.930,', '{"min": 12, "max": 999, "Hg": 1.778,'),
+    "GT 5M: both depths agree": (PG, '"pitch": 5.0, "tooth_ht": 1.930,', '"pitch": 5.0, "tooth_ht": 1.778,'),
+    "RPP 20M: the belt tooth's C, not the misprint": (PG, '"aa": 2.160, "C": 0.438}', '"aa": 2.160, "C": 0.0438}',
+        {"catcher": "tests/test_finished_groove.py::test_the_rpp_belts_are_one_series"}),
+    # a compensation the teeth took before ADR-026 is made at what they take now, the same purchase
+    "made at the limit: the value before is taken": ("geometry/labels.py", "if mm > accepted + 1e-9:", "if mm > cap + 1e-9:",
+        {"catcher": "tests/test_made_at_the_limit.py::test_what_it_took_before_is_not_refused"}),
+    "made at the limit: every download and view": (AP, "            request.args = made\n", "",
+        {"catcher": "tests/test_made_at_the_limit.py::test_the_stl_and_the_3d_view_are_made_at_the_limit"}),
+    "made at the limit: the page's STEP jobs": (AP, "made_params, _ = print_comp.made_at(query_params)     # charged and recorded as sent\n        _app = app\n\n        def generate_async():\n            _ctx",
+                                               "made_params = query_params\n        _app = app\n\n        def generate_async():\n            _ctx",
+        {"catcher": "tests/test_made_at_the_limit.py::test_every_step_is_made_at_the_limit"}),
+    "made at the limit: the line": (AP, "[], list(made_lines), [], {}", "[], [], [], {}",
+        {"catcher": "tests/test_made_at_the_limit.py::test_the_dimensions_panel_says_so"}),
+    "made at the limit: charged as it was sent": ("charging.py", "if sent is None else sent.to_dict()", "if True else sent.to_dict()",
+        {"catcher": "tests/test_made_at_the_limit.py::test_a_link_downloads_what_was_paid_for_again_free"}),
+    "made at the limit: the file keeps the design": (AP, "args = g.get('params_as_sent') or args ", "args = args ",
+        {"catcher": "tests/test_made_at_the_limit.py::test_the_file_keeps_the_design_as_it_was"}),
+    "made at the limit: the Download window": ("templates/index.html", "           ..._dimsMade.map(inchMessage)].join(' '),", "           ].join(' '),",
+        {"catcher": "tests/test_made_at_the_limit.py::test_the_download_window_says_so"}),
     # hub screws (ADR-013, ADR-018; the hex hole corner-up, owner 2026-10-18)
     "hex screw hole corner-up": (SE, "[(-along, across) for across, along in", "[(across, along) for across, along in"),
     "screw angles on a hex bar": (SE, "hex_bar=sp is not None and sp.kind == 'hex')", "hex_bar=False)"),
@@ -187,7 +218,7 @@ BREAKS = {  # name: (file, old, new); old must occur exactly once
         "    _cuts = None"),
     # 3D Print Compensation, 0 to 1.00 mm and each tooth keeps half its width (the owner, 2026-10-31, 11-02)
     "comp: more than the teeth take is refused": ("geometry/labels.py",
-        "        if float(raw) > cap + 1e-9:", "        if False:"),
+        "        if mm > accepted + 1e-9:", "        if False:"),
     "comp: each tooth keeps half its width": ("geometry/print_comp.py",
         "cap=tooth_width_mid(family, pitch, int(teeth)) / 4.0)", "cap=tooth_width_mid(family, pitch, int(teeth)) / 2.0)"),
     "comp: the shared range": ("agent.py", "max=COMPENSATION_MAX_MM, default=0,", "max=5, default=0,"),

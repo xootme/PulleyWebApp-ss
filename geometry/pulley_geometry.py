@@ -10,6 +10,9 @@ Usage:
         _filter_min_spacing, getPitchDiameter, getOuterDiameter,
         wrap_groove_to_pulley
     )
+
+The groove a file or view shows comes from geometry/finished_groove.py (groove_on_pulley): most
+families are drawn on the finished pulley, GT, T and AT are this module's strip, wrapped.
 """
 import math
 from typing import List, Tuple
@@ -200,12 +203,14 @@ PULLEY_SPECS = {
         "ranges": [{"min": 10, "max": 999, "Hg": 1.143, "X": 0.000, "R1": 0.955, "phi": 14.0, "R2": 0.250}]
     },
     "GT5M": {
+        # Hg: the belt tooth's 1.93 mm (Gates Light Power & Precision catalog p.14); it was 1.778, too
+        # shallow for that tooth. tooth_ht is the same depth: the bore, hub and spoke rules read it.
         # GT: STANDARD = Gates designed-in clearance. Tight=groove→belt (est. gap≈0.025×pitch=0.125).
-        # Loose: clear=STD+5%×Hg=0.109; backlash=STD+2.5%×R1=1.542
+        # Loose: clear=STD+0.09; backlash=STD+2.5%×R1=1.542
         "backlash": {"TIGHT": -0.125, "STANDARD": 0.050, "LOOSE": 0.09},
-        "pitch": 5.0, "tooth_ht": 1.778, "pitch_line_diff": 0.5715, "min_teeth": 12,
+        "pitch": 5.0, "tooth_ht": 1.930, "pitch_line_diff": 0.5715, "min_teeth": 12,
         "clearances": {"TIGHT": 0.000, "STANDARD": 0.020, "LOOSE": 0.110},
-        "ranges": [{"min": 12, "max": 999, "Hg": 1.778, "X": 0.000, "R1": 1.542, "phi": 14.0, "R2": 0.400}]
+        "ranges": [{"min": 12, "max": 999, "Hg": 1.930, "X": 0.000, "R1": 1.542, "phi": 14.0, "R2": 0.400}]
     },
     "GT8M": {
         # ISO 13050 Table 1/6: belt bg=5.20, pulley bg=5.40 → gap 0.20mm → tight_bl=−0.20.
@@ -1465,12 +1470,15 @@ S_BELT_SPECS = {
 # hs = belt section height from lobe tip to back face
 # rr = root fillet radius (centre at y=-rr, tangent to y=0 and flank)
 # aa = pitch line differential above back face
+# R20M's C: Table 18 prints 0,043 8, a misprint: C x pitch is 8.75 to 9.17 for the other four sizes and
+# would be 0.88, and the tooth would fold back over itself. 0.438 follows the pattern; there is no second
+# source for it (the owner, 2026-12-25).
 R_BELT_SPECS = {
     "R3M":  {"pitch":  3.0, "S": 1.95, "hs": 2.40, "ht": 1.27, "rr": 0.380, "aa": 0.381, "C": 3.0567},
     "R5M":  {"pitch":  5.0, "S": 3.30, "hs": 3.80, "ht": 2.15, "rr": 0.630, "aa": 0.570, "C": 1.7950},
     "R8M":  {"pitch":  8.0, "S": 5.49, "hs": 5.40, "ht": 3.25, "rr": 1.000, "aa": 0.686, "C": 1.0954},
     "R14M": {"pitch": 14.0, "S": 9.61, "hs": 9.70, "ht": 6.13, "rr": 1.750, "aa": 1.397, "C": 0.6250},
-    "R20M": {"pitch": 20.0, "S":13.75, "hs":14.50, "ht": 8.75, "rr": 2.500, "aa": 2.160, "C": 0.0438},
+    "R20M": {"pitch": 20.0, "S":13.75, "hs":14.50, "ht": 8.75, "rr": 2.500, "aa": 2.160, "C": 0.438},
 }
 
 # ── G-series (GT/GT3) belt tooth — community-derived / Gates catalog data ─────
@@ -2435,10 +2443,8 @@ def pulley_outline_segments(
     bl   = max(-pv, min(backlash_mm,    pv))
     ex   = max(0.0, min(print_extra_mm, pv))
 
-    container    = generate_profile_groove(family, key, num_teeth, cl, ex, bl)
-    groove_prims = container.primitives[1:-1]
-    groove_pts   = _build_groove_points(groove_prims, family)
-    wrapped, R_OD, edge_a = wrap_groove_to_pulley(groove_pts, spec, num_teeth, ex)
+    from geometry.finished_groove import groove_on_pulley       # here: it imports this module
+    wrapped, R_OD, edge_a = groove_on_pulley(family, key, num_teeth, cl, ex, bl)
 
     t_ang = 2.0 * math.pi / num_teeth
 

@@ -16,8 +16,8 @@ BASE = {'family': 'GT', 'pitch': '2M', 'teeth': 10, 'bore': 4, 'belt_height': 6,
 
 
 @pytest.mark.parametrize('family, pitch, teeth, cap', [
-    ('GT', '2M', 10, 0.18), ('GT', '2M', 20, 0.21), ('HTD', '5M', 12, 0.40), ('HTD', '5M', 20, 0.42),
-    ('STD', '2M', 10, 0.17), ('AT', 'AT3', 10, 0.17), ('Imperial', 'MXL', 10, 0.18), ('HTD', '14M', 30, 1.0),
+    ('GT', '2M', 10, 0.18), ('GT', '2M', 20, 0.21), ('HTD', '5M', 12, 0.29), ('HTD', '5M', 20, 0.35),
+    ('STD', '2M', 10, 0.12), ('GT', '5M', 12, 0.35), ('AT', 'AT3', 10, 0.17), ('Imperial', 'MXL', 10, 0.14), ('HTD', '14M', 30, 0.99), ('HTD', '20M', 40, 1.0),
 ])
 def test_the_cap_is_a_quarter_of_the_tooth_at_half_its_height(family, pitch, teeth, cap):
     assert print_comp.cap(family, pitch, teeth) == cap
@@ -96,9 +96,9 @@ def test_the_range_is_cct_commons():
 def test_the_help_says_so():
     text = re.sub(r'\s+', ' ', (ROOT / 'static' / '2d_advanced_help.html').read_text(encoding='utf-8'))
     assert ('It is 0 to 1.00 mm, the same in every tool, and less for small teeth: each tooth keeps at least '
-            'half its width, so it is at most 0.18 mm for a 10-tooth GT2 pulley and 0.40 mm for a 12-tooth '
+            'half its width, so it is at most 0.18 mm for a 10-tooth GT2 pulley and 0.29 mm for a 12-tooth '
             'HTD 5M.') in text
-    assert print_comp.cap('GT', '2M', 10) == 0.18 and print_comp.cap('HTD', '5M', 12) == 0.40
+    assert print_comp.cap('GT', '2M', 10) == 0.18 and print_comp.cap('HTD', '5M', 12) == 0.29
 
 
 def test_the_help_and_the_agents_call_it_horizontal_expansion_too():

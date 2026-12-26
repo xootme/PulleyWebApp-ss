@@ -3271,8 +3271,9 @@ async function openDownloadWindow() {
     buyDialog: (cost, balance, url) => cctTokens.buyDialog(cost, balance, url),
   } : null;
   CCTDownload.open({
-    note: threeD ? 'Every part ticked goes into one zip.'
-                 : '2D view: drawings only. Every part ticked goes into one zip.',
+    note: [threeD ? 'Every part ticked goes into one zip.'
+                  : '2D view: drawings only. Every part ticked goes into one zip.',
+           ..._dimsMade.map(inchMessage)].join(' '),
     parts: _dlParts(threeD),
     tiers: (threeD ? _DL_TIERS_3D : _DL_TIERS_2D)
              .map(t => ({ ...t, tokens: tokensOn ? cctTokens.price(t.fmts[0][0]) : null })),
@@ -4040,6 +4041,9 @@ function scheduleDims() {
   dimsTimer = later(refreshDims, 350);
 }
 
+// What is made at less than the design says (3D Print Compensation): the Download window says it too.
+let _dimsMade = [];
+
 async function refreshDims() {
   const seq = ++dimsSeq;
   const p = buildParams();
@@ -4085,6 +4089,7 @@ function showDims(data, ticket) {
   };
   if (lines.length) refusals.show(showWarnings, ticket);
   else { refusals.cancel(); showWarnings(); }
+  _dimsMade = data.made || [];
   if (data.error) return;
   _dimsRoot = data.pulleys.map(c => c.root_diameter);
   [1, 2].forEach(_validateBore);

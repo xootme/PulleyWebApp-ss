@@ -296,7 +296,7 @@ def flange_supports():
                   anchor="end", halo=True) +
              dim(22.53, -9.0, 22.92, -9.0, 1.8 * w) +
              text(22.72, -8.55, "wall = Nozzle Dia.", fs * 0.9, BLUE, 700, anchor="end", halo=True) +
-             text(19.3, -9.3, "rib", fs, GREY, 700, halo=True) +
+             text(20.6, -9.9, "rib", fs, GREY, 700, halo=True) +
              text(18.0, -(BELT_TOP + FL_H) + 0.45, "top flange", fs * 0.9, GREY, 700, anchor="start"))
     x_r = GAP + left_w + 40
     right = box(x_r, TOP + 30, w_px, w_px * vb[3] / vb[2], vb, inner)
